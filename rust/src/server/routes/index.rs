@@ -76,6 +76,7 @@ pub fn post_route(url: &str) -> Option<PostHandler> {
         "/api/mac-power" => Some(mac_power),
         "/api/work-hours" => Some(work_hours),
         "/api/overtime" => Some(overtime),
+        "/api/mac-power/stay-awake" => Some(stay_awake),
         "/api/devservers" => Some(devservers_action),
         "/api/tunnel" => Some(tunnel),
         "/api/sentry/status" => Some(sentry_status),
@@ -476,6 +477,10 @@ fn work_hours(input: &Value) -> Res {
         return send(400, &json!({ "error": r["error"].clone() }));
     }
     send(200, &r)
+}
+
+fn stay_awake(input: &Value) -> Res {
+    send(200, &crate::features::mac_power::set_stay_awake(input.get("until").and_then(Value::as_str)))
 }
 
 fn overtime(input: &Value) -> Res {

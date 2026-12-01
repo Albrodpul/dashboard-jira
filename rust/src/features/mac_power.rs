@@ -67,6 +67,27 @@ fn field(s: &Value, k: &str) -> String {
     s.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+pub fn stay_awake_until() -> Option<String> {
+    let until = read_key("config").and_then(|c| c.get("stayAwakeUntil").and_then(Value::as_str).map(str::to_string))?;
+    crate::core::time::parse(&until).filter(|t| *t > now_ms()).map(|_| until)
+}
+
+pub fn set_stay_awake(until: Option<&str>) -> Value {
+    mutate(|d| {
+        let mut config = d.get("config").filter(|c| truthy(Some(c))).and_then(Value::as_object).cloned().unwrap_or_default();
+        match until.and_then(crate::core::time::parse) {
+            Some(ms) => {
+                config.insert("stayAwakeUntil".into(), Value::from(crate::core::time::iso(ms)));
+            }
+            None => {
+                config.remove("stayAwakeUntil");
+            }
+        }
+        d.insert("config".into(), Value::Object(config));
+    });
+    json!({ "stayAwakeUntil": stay_awake_until() })
+}
+
 pub fn in_window(clock: &Clock) -> bool {
     let s = schedule();
     !clock.weekend && clock.min >= minutes(&field(&s, "wake")) && clock.min < minutes(&field(&s, "sleep"))
@@ -184,7 +205,7 @@ pub fn tick() {
         }
     }
     let primary = crate::cluster::cluster::is_primary();
-    let overtime = truthy(crate::core::hours::overtime().as_ref()) && primary;
+    let overtime = (truthy(crate::core::hours::overtime().as_ref()) && primary) || stay_awake_until().is_some();
     let awake = in_window(&clock) || overtime;
     let bat = battery();
     let nearly_empty = bat.as_ref().is_some_and(|b| !truthy(b.get("onAC")) && !truthy(b.get("charging")) && b.get("percent").and_then(Value::as_f64).is_some_and(|p| p < 10.0));
@@ -238,7 +259,7 @@ fn auto_login() -> Option<bool> {
 }
 
 pub fn status() -> Value {
-    json!({ "schedule": schedule(), "allowed": if IS_MAC { Value::from(can_sudo()) } else { Value::Null }, "battery": battery(), "autoLogin": auto_login() })
+    json!({ "schedule": schedule(), "stayAwakeUntil": stay_awake_until(), "allowed": if IS_MAC { Value::from(can_sudo()) } else { Value::Null }, "battery": battery(), "autoLogin": auto_login() })
 }
 
 #[cfg(test)]

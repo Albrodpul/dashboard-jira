@@ -31,7 +31,7 @@ pub fn keep_awake() {
     let now = crate::core::hours::clock();
     let min = now.min as i64;
     let want = crate::features::mac_power::in_window(&now);
-    let extra = crate::core::hours::overtime().is_some() && is_primary();
+    let extra = (crate::core::hours::overtime().is_some() && is_primary()) || crate::features::mac_power::stay_awake_until().is_some();
     if !cfg!(target_os = "macos") {
         return;
     }
