@@ -51,21 +51,37 @@ pub fn parse_alarms(text: &str) -> Result<Vec<Value>, String> {
 }
 
 pub fn transitions(prev: &[Value], current: &[Value]) -> Vec<Value> {
-    let before: HashMap<String, String> = prev.iter().map(|a| (s(a, "name"), s(a, "state"))).collect();
-    current
-        .iter()
-        .filter(|a| a.get("actions").and_then(Value::as_bool).unwrap_or(true))
-        .filter(|a| {
-            let state = s(a, "state");
-            let old = before.get(&s(a, "name")).map(String::as_str);
-            match state.as_str() {
-                "ALARM" => old != Some("ALARM"),
-                "OK" => old == Some("ALARM"),
-                _ => false,
+    let before: HashMap<String, (String, String)> = prev.iter().map(|a| (s(a, "name"), (s(a, "state"), s(a, "since")))).collect();
+    let mut out = Vec::new();
+    for a in current.iter().filter(|a| a.get("actions").and_then(Value::as_bool).unwrap_or(true)) {
+        let old = before.get(&s(a, "name"));
+        let old_state = old.map(|o| o.0.as_str());
+        match s(a, "state").as_str() {
+            "ALARM" if old_state != Some("ALARM") => out.push(a.clone()),
+            "OK" if old_state == Some("ALARM") => out.push(a.clone()),
+            "OK" if old.is_some_and(|o| !o.1.is_empty() && o.1 != s(a, "since")) => {
+                let mut blip = a.clone();
+                blip["blip"] = Value::Bool(true);
+                blip["after"] = Value::from(old.map(|o| o.1.clone()).unwrap_or_default());
+                out.push(blip);
             }
-        })
-        .cloned()
-        .collect()
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn went_to_alarm(history: &str) -> bool {
+    serde_json::from_str::<Value>(history).ok().and_then(|v| v.get("AlarmHistoryItems").and_then(Value::as_array).cloned()).unwrap_or_default().iter().any(|i| s(i, "HistorySummary").ends_with("to ALARM"))
+}
+
+fn blipped(cfg: &Settings, a: &Value) -> bool {
+    let mut cmd = crate::core::platform::cmd("aws");
+    cmd.args(["cloudwatch", "describe-alarm-history", "--region", &cfg.region, "--alarm-name", &s(a, "name"), "--history-item-type", "StateUpdate", "--start-date", &s(a, "after"), "--output", "json"]);
+    match crate::features::devservers::run_with_timeout(&mut cmd, None, 60000) {
+        Ok(out) if out.status.success() => went_to_alarm(&String::from_utf8_lossy(&out.stdout)),
+        _ => false,
+    }
 }
 
 fn fetch(cfg: &Settings) -> Result<Vec<Value>, String> {
@@ -86,7 +102,9 @@ fn fetch(cfg: &Settings) -> Result<Vec<Value>, String> {
 }
 
 fn push_text(a: &Value) -> String {
-    if s(a, "state") == "ALARM" {
+    if a.get("blip").and_then(Value::as_bool) == Some(true) {
+        format!("Alarma de AWS: {} saltó y ya se ha recuperado", s(a, "name"))
+    } else if s(a, "state") == "ALARM" {
         format!("Alarma de AWS: {}", s(a, "name"))
     } else {
         format!("Alarma de AWS resuelta: {}", s(a, "name"))
@@ -116,6 +134,9 @@ pub fn tick() {
         return;
     }
     for a in record(fetch(&cfg)) {
+        if a.get("blip").and_then(Value::as_bool) == Some(true) && !blipped(&cfg, &a) {
+            continue;
+        }
         crate::server::push::send_push("alarms", true, Some(&push_text(&a)));
     }
 }
@@ -132,7 +153,20 @@ mod tests {
     use super::*;
 
     fn alarm(name: &str, state: &str, actions: bool) -> Value {
-        json!({ "name": name, "state": state, "actions": actions })
+        json!({ "name": name, "state": state, "actions": actions, "since": "t1" })
+    }
+
+    #[test]
+    fn an_alarm_that_went_off_and_recovered_between_two_checks_is_caught_by_its_new_transition_time() {
+        let prev = vec![alarm("a", "OK", true), alarm("b", "OK", true)];
+        let mut moved = alarm("a", "OK", true);
+        moved["since"] = json!("t2");
+        let found = transitions(&prev, &[moved, alarm("b", "OK", true)]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0]["blip"], true);
+        assert_eq!(found[0]["after"], "t1");
+        assert!(went_to_alarm(r#"{"AlarmHistoryItems":[{"HistorySummary":"Alarm updated from ALARM to OK"},{"HistorySummary":"Alarm updated from OK to ALARM"}]}"#));
+        assert!(!went_to_alarm(r#"{"AlarmHistoryItems":[{"HistorySummary":"Alarm updated from OK to INSUFFICIENT_DATA"}]}"#));
     }
 
     #[test]
