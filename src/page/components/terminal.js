@@ -117,16 +117,26 @@ function createPanel(conversation, name, onClose) {
   const head = [h("span", { class: "term-title" }, [dot, h("strong", { text: name }), h("span", { class: "term-sub" }, [activity, status])]), adjust, profileControls(conversation, name)];
   if (onClose) head.push(h("button", { class: "btn subtle", type: "button", text: t("Cerrar"), onclick: onClose }));
   const input = h("textarea", { class: "term-input", rows: "1", placeholder: t("Escribe aquí y pulsa Enviar"), "aria-label": t("Escribir a {name}", { name }) });
-  const sendBtn = h("button", { class: "btn primary", type: "button", text: t("Enviar") });
+  const sendBtn = h("button", { class: "btn primary", type: "button", text: t("Enviar"), onpointerdown: (e) => e.preventDefault() });
   const keys = h(
     "div",
     { class: "term-keys", role: "group", "aria-label": t("Teclas") },
-    KEYS.map(([label, seq, title]) => h("button", { type: "button", class: "term-key", title, text: label, onclick: () => panel.send(seq) }))
+    KEYS.map(([label, seq, title]) => h("button", { type: "button", class: "term-key", title, text: label, onpointerdown: (e) => e.preventDefault(), onclick: () => panel.send(seq) }))
   );
-  const scrollBtns = h("div", { class: "term-scroll" }, [
-    h("button", { type: "button", title: t("Subir (Re Pág)"), "aria-label": t("Subir"), text: "⇞", onclick: () => panel.send("[5~") }),
-    h("button", { type: "button", title: t("Bajar (Av Pág)"), "aria-label": t("Bajar"), text: "⇟", onclick: () => panel.send("[6~") }),
-    h("button", { type: "button", title: t("Ir al final (Ctrl+Fin)"), "aria-label": t("Ir al final"), text: "⤓", onclick: () => panel.send("[1;5F") }),
+  const icon = (d) => {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("width", "18");
+    s.setAttribute("height", "18");
+    s.setAttribute("aria-hidden", "true");
+    s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+    return s;
+  };
+  const scrollBtn = (label, title, d, seq) => h("button", { type: "button", title, "aria-label": label, onpointerdown: (e) => e.preventDefault(), onclick: () => panel.send(seq) }, [icon(d)]);
+  const scrollBtns = h("div", { class: "term-scroll", role: "group", "aria-label": t("Desplazar") }, [
+    scrollBtn(t("Subir"), t("Subir (Re Pág)"), "M6 15l6-6 6 6", "\x1b[5~"),
+    scrollBtn(t("Bajar"), t("Bajar (Av Pág)"), "M6 9l6 6 6-6", "\x1b[6~"),
+    scrollBtn(t("Ir al final"), t("Ir al final (Ctrl+Fin)"), "M6 7l6 6 6-6M6 17h12", "\x1b[1;5F"),
   ]);
   const root = h("div", { class: "term-panel" }, [h("div", { class: "term-head" }, head), h("div", { class: "term-wrap" }, [screen, scrollBtns]), keys, h("div", { class: "term-compose" }, [attachButton(input, conversation), input, sendBtn, mentions(input)])]);
   const panel = { root, conversation, ws: null, term: null, fit: null, closed: false, pending: [], pendingBytes: 0, overflowed: false, replaying: false };
@@ -426,8 +436,46 @@ function mentions(input) {
   return list;
 }
 
+function keyboardOpen() {
+  const vv = window.visualViewport;
+  if (!vv || !window.matchMedia("(max-width: 760px)").matches) return false;
+  const a = document.activeElement;
+  const typing = a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !["checkbox", "radio", "button"].includes(a.type)));
+  return !!typing && window.innerHeight - vv.height > 120;
+}
+
+function syncViewport() {
+  const vv = window.visualViewport;
+  const open = keyboardOpen();
+  document.body.classList.toggle("kb-open", open);
+  if (vv) {
+    document.documentElement.style.setProperty("--vv-h", `${Math.round(vv.height)}px`);
+    document.documentElement.style.setProperty("--vv-top", `${Math.round(vv.offsetTop)}px`);
+  }
+  const all = [...panels.values(), overlay].filter(Boolean);
+  requestAnimationFrame(() => {
+    for (const p of all) {
+      fitInline(p);
+      const screen = p.root.querySelector(".term-screen");
+      if (open && screen && p.root.contains(document.activeElement)) screen.scrollTop = screen.scrollHeight;
+    }
+  });
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener("resize", syncViewport);
+  window.visualViewport.addEventListener("scroll", syncViewport);
+}
+document.addEventListener("focusin", () => setTimeout(syncViewport, 250));
+document.addEventListener("focusout", () => setTimeout(syncViewport, 250));
+
 function fitInline(p) {
   if (!p.root.isConnected) return;
+  if (document.body.classList.contains("kb-open") && p.root.contains(document.activeElement)) {
+    p.root.style.height = "";
+    return;
+  }
+  if (p.root.classList.contains("term-overlay")) return;
   let scroller = p.root.parentElement;
   while (scroller && scroller !== document.body && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
   const inBody = !scroller || scroller === document.body;
