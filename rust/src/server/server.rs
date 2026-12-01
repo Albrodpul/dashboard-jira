@@ -459,6 +459,7 @@ fn start_jobs() {
     every(crate::features::machine_load::tick, 10 * 1000);
     every(crate::sessions::rotate::rotate_if_morning, 5 * 60 * 1000);
     every(crate::features::watchdog::tick, 2 * 60 * 1000);
+    every(crate::features::aws_alarms::tick, 2 * 60 * 1000);
     every(|| drop(crate::features::github::poll()), 3 * 60 * 1000);
     after(5000, crate::features::files::warm_files);
     after(30000, crate::server::smoke::smoke_after_update);

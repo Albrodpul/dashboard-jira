@@ -395,6 +395,7 @@ pub fn state() -> Value {
         Value::Object(waits)
     });
     put("watchdog", crate::features::watchdog::for_page(&d));
+    put("awsAlarms", crate::features::aws_alarms::for_page(&d));
     put("convProfiles", Value::Object(conv_profiles));
     put(
         "sentry",

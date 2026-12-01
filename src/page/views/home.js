@@ -131,6 +131,17 @@ export function stuckBanners() {
   );
 }
 
+export function alarmBanners() {
+  const alarms = (state.awsAlarms && state.awsAlarms.alarms) || [];
+  return alarms
+    .filter((a) => a.state === "ALARM" && a.actions)
+    .map((a) =>
+      h("div", { class: "token-banner high" }, [
+        h("div", {}, [h("strong", { text: tr("Alarma de AWS: {name}", { name: a.name }) }), h("span", { text: tr("{detail} Desde las {time}.", { detail: a.reason || "", time: when(a.since) }) })]),
+      ])
+    );
+}
+
 export function watchdogBanners() {
   return (state.watchdog || []).map((x) =>
     h("div", { class: "token-banner high" }, [

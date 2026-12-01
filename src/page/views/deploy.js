@@ -224,7 +224,38 @@ function deployOrder(root) {
   root.appendChild(box);
 }
 
+const ALARM_STATE = { ALARM: ["failed", t("En alarma")], OK: ["success", "OK"], INSUFFICIENT_DATA: ["unknown", t("Sin datos")] };
+
+function alarmsPanel(root) {
+  const st = state.awsAlarms;
+  if (!st) return;
+  root.appendChild(
+    h("div", { class: "issues-bar" }, [
+      h("div", { class: "proj-count" }, [h("strong", { text: t("Alarmas de AWS") })]),
+      h("div", { class: "issues-read" }, [h("span", { class: "meta", text: t("Comprobado {when}", { when: ago(st.checkedAt) }) })]),
+    ])
+  );
+  if (st.error) root.appendChild(h("div", { class: "meta delivery-error", text: t("No se pudo leer: {error}", { error: st.error }) }));
+  const alarms = st.alarms || [];
+  if (!alarms.length) return root.appendChild(empty(t("No hay alarmas con esos prefijos."), t("Se configuran en awsAlarms de board.config.json.")));
+  const envs = h("div", { class: "ds-envs" });
+  for (const a of alarms) {
+    const [cls, label] = ALARM_STATE[a.state] || ["unknown", a.state];
+    envs.appendChild(
+      h("div", { class: `ds-row ${cls}` }, [
+        h("span", { class: `ds-dot ${cls}`, title: label, "aria-hidden": "true" }),
+        h("div", { class: "ds-main" }, [
+          h("div", { class: "ds-line" }, [h("strong", { text: a.name }), h("span", { class: `chip ds-${cls}`, text: label }), a.actions ? null : h("span", { class: "meta", text: `· ${t("avisos apagados")}` }), h("span", { class: "meta ds-ago", text: ago(a.since) })]),
+          a.state !== "OK" && a.reason ? h("div", { class: "meta", text: a.reason }) : null,
+        ]),
+      ])
+    );
+  }
+  root.appendChild(h("div", { class: "ds-list" }, [h("div", { class: "ds-item" }, [h("div", { class: "ds-head" }, [h("strong", { text: "CloudWatch" })]), envs])]));
+}
+
 export function renderDeploy(root) {
   deployOrder(root);
   deployStatusPanel(root);
+  alarmsPanel(root);
 }

@@ -1,3 +1,4 @@
+pub mod aws_alarms;
 pub mod board_alive;
 pub mod claude_token;
 pub mod daily;

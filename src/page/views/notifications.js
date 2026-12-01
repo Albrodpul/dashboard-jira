@@ -9,6 +9,7 @@ const REASONS = [
   ["reply", t("Respuestas en Chats"), t("Te contestan en una conversación.")],
   ["followup", t("Seguimiento"), t("Novedades en beta o producción.")],
   ["deploys", t("Despliegues"), t("Termina un despliegue.")],
+  ["alarms", t("Alarmas de AWS"), t("Una alarma de CloudWatch salta o se recupera.")],
   ["sentry", "Sentry", t("Una sesión contesta sobre un error.")],
   ["board", t("El tablero no responde"), t("El ordenador que manda deja de contestar.")],
   ["token", t("Token de Claude"), t("Caduca pronto.")],
