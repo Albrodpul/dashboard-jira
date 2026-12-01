@@ -18,6 +18,7 @@ const SHELL_WORDS: &str = "then fi do done else elif esac case in function selec
 const PS_WORDS: &str = "foreach for if else elseif while do try catch finally switch { } ( ) % ? start-sleep sleep param return break continue";
 const PROTECTED_WORDS: &str = "aws sam eb terraform kubectl";
 const JIRA_WRITE_FREE: [&str; 5] = ["start", "todo", "block", "assign", "sprint"];
+const TRUSTED_KEYS: [&str; 6] = ["aws", "gh", "git commit", "git push", "git merge", "git tag"];
 const ALWAYS_TOOLS: &str = "Read Grep Glob Agent Task Skill TaskStop TaskOutput SendMessage ListAgents ToolSearch WebSearch WebFetch AskUserQuestion ScheduleWakeup CronCreate CronDelete CronList PushNotification EnterWorktree ExitWorktree EnterPlanMode ExitPlanMode TodoWrite ReportFindings ListMcpResourcesTool ReadMcpResourceTool ReadMcpResourceDirTool LSP";
 
 fn has_word(list: &str, w: &str) -> bool {
@@ -34,6 +35,7 @@ static SECRET_OTHER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\.(pem|p12|pfx)
 static GH_READ: LazyLock<Regex> = LazyLock::new(|| re(r"^gh\s+(pr|issue|run|release|workflow|repo)\s+(view|list|diff|checks|status|watch)\b"));
 static GH_PROTECTED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^gh\s+(pr\s+merge|release\s+create|variable|secret|api\b.*-X\s*(POST|PUT|PATCH|DELETE)|workflow\s+run)"));
 static AWS_READ: LazyLock<Regex> = LazyLock::new(|| re(r"^aws\s+(--version\b|(--\S+\s+\S+\s+)*[\w-]+\s+(list|get|describe|batch-get)-[\w-]+)"));
+static GH_SECRET: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^gh\s+(variable|secret)\b"));
 static AWS_SECRET: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)secretsmanager|get-parameters?\b|get-secret|kms\s|get-login|get-session-token|get-authorization-token|ssm\s+start-session|send-command"));
 static REMOTE_CHANGE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(rm|rmdir|mv|cp|tee|truncate|chmod|chown|ln|sudo|systemctl\s+(restart|stop|start|reload|enable|disable)|service\s+\S+\s+(restart|stop|start|reload)|kill|pkill|killall|reboot|shutdown|apt|apt-get|yum|dnf|pip|npm\s+(i|install|ci|update)|composer\s+(install|update|require)|git\s+(pull|reset|checkout|clean|stash|commit|push|merge)|php\s+artisan\s+(migrate|db:|queue:restart|cache:clear|config:cache|optimize|down|up|scout:(import|flush|sync|delete))|sed\s+-i|crontab|supervisorctl\s+(restart|stop|start|update))\b|(^|[^0-9&2])>{1,2}\s*[^&\s]")
@@ -460,6 +462,9 @@ fn classify_segment(segment: &str, cwd: Option<&str>) -> Verdict {
         return Verdict::allow();
     }
     if cmd == "gh" {
+        if GH_SECRET.is_match(&rest) {
+            return Verdict::protected("gh secreto", "variables o secretos de GitHub");
+        }
         if GH_PROTECTED.is_match(&rest) {
             let label = SPACES.split(&rest).take(3).collect::<Vec<_>>().join(" ");
             return Verdict { kind: "protected", key: Some("gh".into()), git: if PR_MERGE.is_match(&rest) { Some("merge") } else { None }, label: Some(label) };
@@ -489,6 +494,9 @@ fn classify_segment(segment: &str, cwd: Option<&str>) -> Verdict {
     }
     if cmd == "aws" && AWS_READ.is_match(&rest) && !AWS_SECRET.is_match(&rest) {
         return Verdict::allow();
+    }
+    if cmd == "aws" && AWS_SECRET.is_match(&rest) {
+        return Verdict::protected("aws secreto", "secretos o credenciales de AWS");
     }
     if has_word(PROTECTED_WORDS, &cmd) {
         return Verdict::protected(cmd.clone(), cmd.clone());
@@ -730,7 +738,7 @@ pub fn area_of(conversation: &str) -> Option<Value> {
     for (id, a) in r.get("areas").and_then(|a| a.as_object()).into_iter().flatten() {
         if a.get("conversation").and_then(|c| c.as_str()) == Some(conversation) {
             let name = if truthy(a.get("title")) { a["title"].clone() } else { Value::String(id.clone()) };
-            return Some(json!({ "id": id, "name": name }));
+            return Some(json!({ "id": id, "name": name, "trustCloud": truthy(a.get("trustCloud")) }));
         }
     }
     for (role, name) in [("reporter", "Reporte"), ("orchestrator", "Orquestadora"), ("followUp", "Seguimiento"), ("board", "Tablero")] {
@@ -758,6 +766,10 @@ fn has_order(c: &Verdict, area: Option<&str>, d: &Doc) -> bool {
         });
     }
     false
+}
+
+fn trusted(c: &Verdict, area: Option<&Value>) -> bool {
+    area.is_some_and(|a| truthy(a.get("trustCloud"))) && c.key.as_deref().is_some_and(|k| TRUSTED_KEYS.contains(&k))
 }
 
 fn detail_of(input: &Value) -> String {
@@ -804,7 +816,7 @@ pub fn check(event: &Value) -> Value {
     }
     let area = area_of(&conversation_text);
     let area_id = area.as_ref().and_then(|a| a.get("id")).and_then(|x| x.as_str()).map(String::from);
-    if c.kind == "protected" && has_order(&c, area_id.as_deref(), &d) {
+    if c.kind == "protected" && (has_order(&c, area_id.as_deref(), &d) || trusted(&c, area.as_ref())) {
         return json!({ "decision": "allow" });
     }
     let id = new_id();
@@ -899,7 +911,7 @@ fn recheck(p: &Value) -> bool {
     let c = classify(&tool, &input, cwd.as_deref());
     let d = load();
     let area = p.get("area").filter(|a| truthy(Some(a))).map(|a| js_string(Some(a)));
-    let passes = c.kind == "allow" || (c.kind == "ask" && rules_have(&d, c.key.as_ref())) || (c.kind == "protected" && has_order(&c, area.as_deref(), &d));
+    let passes = c.kind == "allow" || (c.kind == "ask" && rules_have(&d, c.key.as_ref())) || (c.kind == "protected" && (has_order(&c, area.as_deref(), &d) || trusted(&c, area_of(&js_string(p.get("conversation"))).as_ref())));
     if !passes {
         return false;
     }
@@ -1269,6 +1281,22 @@ mod tests {
         assert!(decide(&id, "always", Some("ok")));
         assert_eq!(load().get("permissionRules"), None);
         assert_eq!(poll(&id)["status"], "allowed");
+    }
+
+    #[test]
+    fn a_session_trusted_with_the_cloud_runs_aws_gh_and_git_publishing_but_not_secrets() {
+        let _g = crate::testkit::fresh();
+        let conversation = "11111111-2222-4333-8444-555555555555";
+        let run = |command: &str| check(&json!({ "session_id": conversation, "tool_name": "Bash", "tool_input": { "command": command }, "cwd": root() }))["decision"].clone();
+        write_routes(json!({ "areas": { "avatar": { "title": "Avatar", "conversation": conversation } } }));
+        assert_eq!(run("git push"), "wait");
+        write_routes(json!({ "areas": { "avatar": { "title": "Avatar", "conversation": conversation, "trustCloud": true } } }));
+        for c in ["git commit -m wip", "git push origin develop", "git tag v1", "aws s3 cp a s3://b", "aws cloudfront create-invalidation --distribution-id X --paths /*", "gh workflow run deploy", "gh pr merge 3"] {
+            assert_eq!(run(c), "allow", "{c}");
+        }
+        for c in ["aws secretsmanager get-secret-value --secret-id x", "aws ssm get-parameters --names x", "gh variable list", "gh secret set X", "git reset --hard", "git stash"] {
+            assert_eq!(run(c), "wait", "{c}");
+        }
     }
 
     #[test]

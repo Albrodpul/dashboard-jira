@@ -514,6 +514,30 @@ pub fn areas(_args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+pub fn trust(args: &Args) -> Result<i32, String> {
+    let id = args.a().unwrap_or("").to_string();
+    let on = match args.b().unwrap_or("") {
+        "on" => true,
+        "off" => false,
+        _ => return Err("Uso: board.js trust <sesión> on|off (on: aws, gh y commit/push/merge/tag de git sin preguntar; los secretos siguen preguntando)".into()),
+    };
+    crate::commands::caller::only_from("trust", &["orchestrator"], None)?;
+    let found = crate::sessions::registry::change_routes(|r| {
+        let Some(o) = r["areas"].get_mut(&id).and_then(|a| a.as_object_mut()) else { return false };
+        if on {
+            o.insert("trustCloud".into(), json!(true));
+        } else {
+            o.shift_remove("trustCloud");
+        }
+        true
+    });
+    if !found {
+        return Err(format!("No hay ninguna sesión «{id}»: mira los id con `areas`."));
+    }
+    println!("«{id}»: {}", if on { "aws, gh y publicar con git pasan sin preguntar (secretos, reset y stash siguen preguntando)" } else { "vuelve a pedir permiso para aws, gh y publicar con git" });
+    Ok(0)
+}
+
 pub fn learning_read(_args: &Args) -> Result<i32, String> {
     let n = crate::jira::learning::read_jira()?;
     println!("{n} ticket(s) leídos de Jira para la pestaña Aprendizaje");
