@@ -81,7 +81,7 @@ function profileControls(conversation, name) {
   const effort = pick("effort", EFFORT_NAMES, t("Esfuerzo"));
   const chip = h("button", { type: "button", class: "term-profile-chip", "aria-expanded": "false", title: t("Modelo y esfuerzo de esta sesión") });
   const paint = () => {
-    chip.textContent = `${MODEL_NAMES[current.model || p.defaults.model] || "—"} · ${EFFORT_NAMES[current.effort || p.defaults.effort] || "—"}`;
+    chip.replaceChildren(h("span", { text: MODEL_NAMES[current.model || p.defaults.model] || "—" }), h("span", { class: "chip-effort", text: `\u00a0· ${EFFORT_NAMES[current.effort || p.defaults.effort] || "—"}` }));
     chip.classList.toggle("custom", !!(current.model || current.effort));
   };
   paint();
