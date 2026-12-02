@@ -114,8 +114,6 @@ function createPanel(conversation, name, onClose) {
   const dot = h("span", { class: "dot", "aria-hidden": "true" });
   const activity = h("span", { class: "term-activity" });
   const adjust = h("button", { class: "btn subtle term-adjust", type: "button", hidden: true, text: t("Ajustar a esta pantalla"), title: t("Otro dispositivo tiene la sesión a su tamaño. Pulsa para ponerla al de esta pantalla.") });
-  const head = [h("span", { class: "term-title" }, [dot, h("strong", { text: name }), h("span", { class: "term-sub" }, [activity, status])]), adjust, profileControls(conversation, name)];
-  if (onClose) head.push(h("button", { class: "btn subtle", type: "button", text: t("Cerrar"), onclick: onClose }));
   const input = h("textarea", { class: "term-input", rows: "1", placeholder: t("Escribe aquí y pulsa Enviar"), "aria-label": t("Escribir a {name}", { name }) });
   const sendBtn = h("button", { class: "btn primary", type: "button", text: t("Enviar"), onpointerdown: (e) => e.preventDefault() });
   const keys = h(
@@ -138,7 +136,9 @@ function createPanel(conversation, name, onClose) {
     scrollBtn(t("Bajar"), t("Bajar (Av Pág)"), "M6 9l6 6 6-6", "\x1b[6~"),
     scrollBtn(t("Ir al final"), t("Ir al final (Ctrl+Fin)"), "M6 7l6 6 6-6M6 17h12", "\x1b[1;5F"),
   ]);
-  const root = h("div", { class: "term-panel" }, [h("div", { class: "term-head" }, head), h("div", { class: "term-wrap" }, [screen, scrollBtns]), keys, h("div", { class: "term-compose" }, [attachButton(input, conversation), input, sendBtn, mentions(input)])]);
+  const head = [h("span", { class: "term-title" }, [dot, h("strong", { text: name }), h("span", { class: "term-sub" }, [activity, status])]), adjust, scrollBtns, profileControls(conversation, name)];
+  if (onClose) head.push(h("button", { class: "btn subtle", type: "button", text: t("Cerrar"), onclick: onClose }));
+  const root = h("div", { class: "term-panel" }, [h("div", { class: "term-head" }, head), h("div", { class: "term-wrap" }, [screen]), keys, h("div", { class: "term-compose" }, [attachButton(input, conversation), input, sendBtn, mentions(input)])]);
   const panel = { root, conversation, ws: null, term: null, fit: null, closed: false, pending: [], pendingBytes: 0, overflowed: false, replaying: false };
   panel.paintActivity = () => {
     const [cls, text] = activityOf(conversation);
