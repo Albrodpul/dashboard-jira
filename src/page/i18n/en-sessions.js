@@ -190,6 +190,8 @@ export default {
   "Bajar": "Down",
   "Ir al final (Ctrl+Fin)": "Go to the end (Ctrl+End)",
   "Ir al final": "Go to the end",
+  "Ir al principio de la conversación (Ctrl+Inicio)": "Go to the start of the conversation (Ctrl+Home)",
+  "Ir al principio": "Go to the start",
   "En directo": "Live",
   "Reconectando…": "Reconnecting…",
   "No se pudo cargar el visor de terminal.": "Couldn't load the terminal viewer.",

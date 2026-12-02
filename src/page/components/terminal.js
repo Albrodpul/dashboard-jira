@@ -132,6 +132,7 @@ function createPanel(conversation, name, onClose) {
   };
   const scrollBtn = (label, title, d, seq) => h("button", { type: "button", title, "aria-label": label, onpointerdown: (e) => e.preventDefault(), onclick: () => panel.send(seq) }, [icon(d)]);
   const scrollBtns = h("div", { class: "term-scroll", role: "group", "aria-label": t("Desplazar") }, [
+    scrollBtn(t("Ir al principio"), t("Ir al principio de la conversación (Ctrl+Inicio)"), "M6 7h12M6 17l6-6 6 6", "\x1b[1;5H"),
     scrollBtn(t("Subir"), t("Subir (Re Pág)"), "M6 15l6-6 6 6", "\x1b[5~"),
     scrollBtn(t("Bajar"), t("Bajar (Av Pág)"), "M6 9l6 6 6-6", "\x1b[6~"),
     scrollBtn(t("Ir al final"), t("Ir al final (Ctrl+Fin)"), "M6 7l6 6 6-6M6 17h12", "\x1b[1;5F"),
