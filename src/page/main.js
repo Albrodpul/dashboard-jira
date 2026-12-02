@@ -6,6 +6,7 @@ import { nutria, paint as paintOtter } from "./components/nutria.js";
 import { renderSessions } from "./views/sessions.js";
 import { renderDeploy } from "./views/deploy.js";
 import { renderTalk } from "./views/talk.js";
+import { keyboardHidden } from "./components/terminal.js";
 import { renderContext } from "./views/context.js";
 import { renderFollowUp } from "./views/follow-up.js";
 import { renderReport, updateStamp, mountHeader, quotaBlock, tokenBanner, overtimeBanner, yoloBanner } from "./components/report.js";
@@ -530,8 +531,9 @@ function reload(force) {
       last = raw;
       deferred = null;
       const selection = talkBox ? [talkBox.selectionStart, talkBox.selectionEnd] : null;
+      const keepFocus = talkBox && !keyboardHidden();
       apply(d);
-      if (talkBox && talkBox.isConnected && document.activeElement !== talkBox) {
+      if (talkBox && talkBox.isConnected && document.activeElement !== talkBox && keepFocus) {
         talkBox.focus({ preventScroll: true });
         if (selection[0] != null) talkBox.setSelectionRange(...selection);
       }

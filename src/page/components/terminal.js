@@ -166,6 +166,7 @@ function createPanel(conversation, name, onClose) {
 
   adjust.addEventListener("click", () => panel.claim("ajustar"));
   panel.checkFit = () => {
+    if (squeezed(root)) return (adjust.hidden = true);
     let dims = null;
     try {
       dims = panel.term && panel.fit.proposeDimensions();
@@ -175,6 +176,7 @@ function createPanel(conversation, name, onClose) {
   panel.claim = (why = "?") => {
     if (!panel.term || !root.isConnected || !panel.ws || panel.ws.readyState !== 1) return;
     if (document.hidden && why !== "escribir") return;
+    if (squeezed(root)) return;
     let dims = null;
     try {
       dims = panel.fit.proposeDimensions();
@@ -444,10 +446,23 @@ function keyboardOpen() {
   return !!typing && window.innerHeight - vv.height > 120;
 }
 
+function squeezed(root) {
+  return document.body.classList.contains("kb-open") && root.contains(document.activeElement);
+}
+
+export function keyboardHidden() {
+  return window.matchMedia("(max-width: 760px)").matches && !!window.visualViewport && !keyboardOpen();
+}
+
 function syncViewport() {
   const vv = window.visualViewport;
   const open = keyboardOpen();
+  const was = document.body.classList.contains("kb-open");
   document.body.classList.toggle("kb-open", open);
+  if (was && !open) {
+    const a = document.activeElement;
+    if (a && (a.tagName === "TEXTAREA" || a.tagName === "INPUT")) a.blur();
+  }
   if (vv) {
     document.documentElement.style.setProperty("--vv-h", `${Math.round(vv.height)}px`);
     document.documentElement.style.setProperty("--vv-top", `${Math.round(vv.offsetTop)}px`);
@@ -456,6 +471,7 @@ function syncViewport() {
   requestAnimationFrame(() => {
     for (const p of all) {
       fitInline(p);
+      if (p.checkFit) p.checkFit();
       const screen = p.root.querySelector(".term-screen");
       if (open && screen && p.root.contains(document.activeElement)) screen.scrollTop = screen.scrollHeight;
     }
