@@ -18,7 +18,7 @@ const SHELL_WORDS: &str = "then fi do done else elif esac case in function selec
 const PS_WORDS: &str = "foreach for if else elseif while do try catch finally switch { } ( ) % ? start-sleep sleep param return break continue";
 const PROTECTED_WORDS: &str = "aws sam eb terraform kubectl";
 const JIRA_WRITE_FREE: [&str; 5] = ["start", "todo", "block", "assign", "sprint"];
-const TRUSTED_KEYS: [&str; 6] = ["aws", "gh", "git commit", "git push", "git merge", "git tag"];
+const TRUSTED_KEYS: [&str; 8] = ["aws", "gh", "git commit", "git push", "git merge", "git tag", "servidor cambio", "servidor copia"];
 const ALWAYS_TOOLS: &str = "Read Grep Glob Agent Task Skill TaskStop TaskOutput SendMessage ListAgents ToolSearch WebSearch WebFetch AskUserQuestion ScheduleWakeup CronCreate CronDelete CronList PushNotification EnterWorktree ExitWorktree EnterPlanMode ExitPlanMode TodoWrite ReportFindings ListMcpResourcesTool ReadMcpResourceTool ReadMcpResourceDirTool LSP";
 
 fn has_word(list: &str, w: &str) -> bool {
@@ -1291,7 +1291,7 @@ mod tests {
         write_routes(json!({ "areas": { "avatar": { "title": "Avatar", "conversation": conversation } } }));
         assert_eq!(run("git push"), "wait");
         write_routes(json!({ "areas": { "avatar": { "title": "Avatar", "conversation": conversation, "trustCloud": true } } }));
-        for c in ["git commit -m wip", "git push origin develop", "git tag v1", "aws s3 cp a s3://b", "aws cloudfront create-invalidation --distribution-id X --paths /*", "gh workflow run deploy", "gh pr merge 3"] {
+        for c in ["git commit -m wip", "git push origin develop", "git tag v1", "aws s3 cp a s3://b", "aws cloudfront create-invalidation --distribution-id X --paths /*", "gh workflow run deploy", "gh pr merge 3", r#"ssh pc "wsl -- bash install.sh""#, "scp model.bin pc:/g/models/"] {
             assert_eq!(run(c), "allow", "{c}");
         }
         for c in ["aws secretsmanager get-secret-value --secret-id x", "aws ssm get-parameters --names x", "gh variable list", "gh secret set X", "git reset --hard", "git stash"] {
