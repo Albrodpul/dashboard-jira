@@ -738,7 +738,8 @@ pub fn area_of(conversation: &str) -> Option<Value> {
     for (id, a) in r.get("areas").and_then(|a| a.as_object()).into_iter().flatten() {
         if a.get("conversation").and_then(|c| c.as_str()) == Some(conversation) {
             let name = if truthy(a.get("title")) { a["title"].clone() } else { Value::String(id.clone()) };
-            return Some(json!({ "id": id, "name": name, "trustCloud": truthy(a.get("trustCloud")) }));
+            let trust = a.get("trustCloud").filter(|t| t.is_array()).cloned().unwrap_or_else(|| Value::Bool(truthy(a.get("trustCloud"))));
+            return Some(json!({ "id": id, "name": name, "trustCloud": trust }));
         }
     }
     for (role, name) in [("reporter", "Reporte"), ("orchestrator", "Orquestadora"), ("followUp", "Seguimiento"), ("board", "Tablero")] {
@@ -769,7 +770,11 @@ fn has_order(c: &Verdict, area: Option<&str>, d: &Doc) -> bool {
 }
 
 fn trusted(c: &Verdict, area: Option<&Value>) -> bool {
-    area.is_some_and(|a| truthy(a.get("trustCloud"))) && c.key.as_deref().is_some_and(|k| TRUSTED_KEYS.contains(&k))
+    let Some(k) = c.key.as_deref().filter(|k| TRUSTED_KEYS.contains(k)) else { return false };
+    match area.and_then(|a| a.get("trustCloud")) {
+        Some(Value::Array(keys)) => keys.iter().any(|x| x.as_str() == Some(k)),
+        t => truthy(t),
+    }
 }
 
 fn detail_of(input: &Value) -> String {
@@ -1295,6 +1300,19 @@ mod tests {
             assert_eq!(run(c), "allow", "{c}");
         }
         for c in ["aws secretsmanager get-secret-value --secret-id x", "aws ssm get-parameters --names x", "gh variable list", "gh secret set X", "git reset --hard", "git stash"] {
+            assert_eq!(run(c), "wait", "{c}");
+        }
+    }
+
+    #[test]
+    fn a_session_trusted_with_only_some_keys_runs_just_those() {
+        let _g = crate::testkit::fresh();
+        let conversation = "11111111-2222-4333-8444-555555555555";
+        let run = |command: &str| check(&json!({ "session_id": conversation, "tool_name": "Bash", "tool_input": { "command": command }, "cwd": root() }))["decision"].clone();
+        write_routes(json!({ "areas": { "costs": { "title": "Costs", "conversation": conversation, "trustCloud": ["aws"] } } }));
+        assert_eq!(run("aws rds describe-db-clusters"), "allow");
+        assert_eq!(run("aws rds modify-db-instance --db-instance-identifier x --db-instance-class db.t4g.medium"), "allow");
+        for c in ["aws secretsmanager get-secret-value --secret-id x", "git push", "gh pr merge 3", "scp a pc:/b"] {
             assert_eq!(run(c), "wait", "{c}");
         }
     }
