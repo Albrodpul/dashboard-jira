@@ -441,7 +441,16 @@ fn push_later(kind: &'static str, text: String) {
 
 fn host_prompt(input: &Value) -> Res {
     let input = or_empty(input);
-    if permissions::native_prompt(&input).is_some() {
+    let conversation = js_string(input.get("conversation"));
+    if let Some(id) = permissions::native_prompt(&input) {
+        if permissions::conversation_trusts_all(&conversation) {
+            permissions::decide(&id, "allow", Some("Aprobado solo: esta sesión tiene todos los permisos"));
+            let body = json!({ "conversation": input.get("conversation").cloned().unwrap_or(Value::Null), "data": "1" });
+            std::thread::spawn(move || {
+                let _ = host::host_request("POST", "/input", Some(&body));
+            });
+            return ok();
+        }
         push_later("permission", format!("{} pide permiso: {}", session_name(&input), clip(&text_or_empty(input.get("question")), 80)));
     }
     ok()

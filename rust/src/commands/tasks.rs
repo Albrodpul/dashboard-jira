@@ -519,7 +519,8 @@ pub fn trust(args: &Args) -> Result<i32, String> {
     let value = match args.b().unwrap_or("") {
         "on" => Some(json!(true)),
         "off" => None,
-        "" => return Err("Uso: board.js trust <sesión> on|off|<claves> (on: aws, gh, commit/push/merge/tag de git, ssh y scp sin preguntar; o solo las claves dadas, p. ej. `aws`; los secretos siguen preguntando)".into()),
+        "all" => Some(json!("all")),
+        "" => return Err("Uso: board.js trust <sesión> on|off|all|<claves> (all: todo lo que pida, también las preguntas propias de Claude Code; on: aws, gh, commit/push/merge/tag de git, ssh y scp sin preguntar; o solo las claves dadas, p. ej. `aws`; los secretos siguen preguntando)".into()),
         keys => Some(Value::Array(keys.split(',').map(|k| json!(k.trim())).collect())),
     };
     crate::commands::caller::only_from("trust", &["orchestrator"], None)?;
@@ -537,6 +538,7 @@ pub fn trust(args: &Args) -> Result<i32, String> {
     }
     match &value {
         Some(Value::Array(keys)) => println!("«{id}»: solo {} pasa sin preguntar (los secretos siguen preguntando)", keys.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+        Some(Value::String(_)) => println!("«{id}»: todo lo que pida se aprueba solo, también las preguntas propias de Claude Code"),
         Some(_) => println!("«{id}»: aws, gh, publicar con git, ssh y scp pasan sin preguntar (secretos, reset y stash siguen preguntando)"),
         None => println!("«{id}»: vuelve a pedir permiso para aws, gh, publicar con git, ssh y scp"),
     }

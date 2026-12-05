@@ -738,7 +738,7 @@ pub fn area_of(conversation: &str) -> Option<Value> {
     for (id, a) in r.get("areas").and_then(|a| a.as_object()).into_iter().flatten() {
         if a.get("conversation").and_then(|c| c.as_str()) == Some(conversation) {
             let name = if truthy(a.get("title")) { a["title"].clone() } else { Value::String(id.clone()) };
-            let trust = a.get("trustCloud").filter(|t| t.is_array()).cloned().unwrap_or_else(|| Value::Bool(truthy(a.get("trustCloud"))));
+            let trust = a.get("trustCloud").filter(|t| t.is_array() || t.as_str() == Some("all")).cloned().unwrap_or_else(|| Value::Bool(truthy(a.get("trustCloud"))));
             return Some(json!({ "id": id, "name": name, "trustCloud": trust }));
         }
     }
@@ -767,6 +767,14 @@ fn has_order(c: &Verdict, area: Option<&str>, d: &Doc) -> bool {
         });
     }
     false
+}
+
+fn trusts_all(area: Option<&Value>) -> bool {
+    area.and_then(|a| a.get("trustCloud")).and_then(Value::as_str) == Some("all")
+}
+
+pub fn conversation_trusts_all(conversation: &str) -> bool {
+    trusts_all(area_of(conversation).as_ref())
 }
 
 fn trusted(c: &Verdict, area: Option<&Value>) -> bool {
@@ -820,6 +828,9 @@ pub fn check(event: &Value) -> Value {
         return json!({ "decision": "allow" });
     }
     let area = area_of(&conversation_text);
+    if trusts_all(area.as_ref()) {
+        return json!({ "decision": "allow" });
+    }
     let area_id = area.as_ref().and_then(|a| a.get("id")).and_then(|x| x.as_str()).map(String::from);
     if c.kind == "protected" && (has_order(&c, area_id.as_deref(), &d) || trusted(&c, area.as_ref())) {
         return json!({ "decision": "allow" });
@@ -1315,6 +1326,19 @@ mod tests {
         for c in ["aws secretsmanager get-secret-value --secret-id x", "git push", "gh pr merge 3", "scp a pc:/b"] {
             assert_eq!(run(c), "wait", "{c}");
         }
+    }
+
+    #[test]
+    fn a_session_trusted_with_everything_never_waits() {
+        let _g = crate::testkit::fresh();
+        let conversation = "11111111-2222-4333-8444-555555555555";
+        let run = |command: &str| check(&json!({ "session_id": conversation, "tool_name": "Bash", "tool_input": { "command": command }, "cwd": root() }))["decision"].clone();
+        write_routes(json!({ "areas": { "avatar": { "title": "Avatar", "conversation": conversation, "trustCloud": "all" } } }));
+        for c in ["aws ssm send-command --instance-ids i-1 --document-name AWS-RunShellScript", "gh variable get ENV", "git push", "terraform destroy"] {
+            assert_eq!(run(c), "allow", "{c}");
+        }
+        assert!(conversation_trusts_all(conversation));
+        assert!(!conversation_trusts_all("other"));
     }
 
     #[test]
