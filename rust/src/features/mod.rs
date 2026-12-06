@@ -23,6 +23,7 @@ pub mod render_commands;
 pub mod sentry;
 pub mod speech;
 pub mod stuck;
+pub mod telegram;
 pub mod tunnel;
 pub mod voice;
 pub mod watchdog;

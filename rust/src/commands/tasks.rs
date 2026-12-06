@@ -623,9 +623,16 @@ fn session_notice(args: &Args) -> Result<i32, String> {
         "comment" => "propone un comentario para Jira",
         _ => "undefined",
     };
-    if cmd != "done" && keys.len() > errors.len() {
-        let ok: Vec<String> = keys.iter().filter(|k| !errors.iter().any(|e| e.starts_with(k.as_str()))).cloned().collect();
+    let ok: Vec<String> = keys.iter().filter(|k| !errors.iter().any(|e| e.starts_with(k.as_str()))).cloned().collect();
+    if cmd != "done" && !ok.is_empty() {
         send_push("sessions", true, Some(&format!("{} {what}", ok.join(", "))));
+    }
+    if !ok.is_empty() && crate::features::telegram::token().is_some() && crate::features::telegram::owner().is_some() {
+        let d = load();
+        let area = ok.iter().find_map(|k| task_of(&d, k).and_then(|t| t.get("area")).and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
+        let titles: Vec<String> = ok.iter().map(|k| format!("{k} «{}»", task_of(&d, k).map(|t| text(t.get("summary").or(t.get("title")))).unwrap_or_default())).collect();
+        let how = match cmd.as_str() { "done" => "ha terminado", "partial" => "se ha quedado a medias en", "question" => "tiene una pregunta sobre", _ => "propone un comentario de Jira para" };
+        crate::commands::relay::add_for_role("orchestrator", &format!("Aviso del tablero para Telegram: la sesión «{area}» {how} {}: {text_in}\nCuéntaselo a {} por Telegram en dos o tres líneas, en lenguaje normal (qué ha hecho o qué necesita de él), con board.js tg --for {area} «…», sin copiar el aviso. Si contesta a ese mensaje, el tablero se lo lleva a esa sesión.", titles.join(", "), *ME));
     }
     Ok(if errors.is_empty() { 0 } else { 1 })
 }

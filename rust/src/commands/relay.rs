@@ -93,6 +93,60 @@ pub fn add(area: &Value, message: &str, via: &str) -> Value {
     r
 }
 
+pub fn add_for_role(role: &str, message: &str) -> Value {
+    let at = now();
+    let digits: String = at.chars().filter(|c| c.is_ascii_digit()).take(17).collect();
+    let r = json!({ "id": format!("rel-{digits}-{role}"), "role": role, "text": message, "via": "board", "createdAt": at });
+    let saved = r.clone();
+    mutate(move |d| {
+        let list = d.entry("relays").or_insert_with(|| json!([]));
+        if let Some(a) = list.as_array_mut() {
+            a.push(saved);
+        }
+    });
+    r
+}
+
+const TG_USAGE: &str = "Uso: board.js tg [--file <ruta>] [--for <sesión>] <texto> (manda el texto, y el fichero si lo hay, a Alberto por Telegram; si responde a ese mensaje, el tablero te lo trae a ti, o a la sesión de --for)";
+
+pub fn tg(args: &Args) -> Result<i32, String> {
+    let mut file: Option<String> = None;
+    let mut about: Option<String> = None;
+    let mut words: Vec<String> = Vec::new();
+    let mut it = args.from(3).iter();
+    while let Some(w) = it.next() {
+        match w.as_str() {
+            "--file" => file = it.next().cloned(),
+            "--for" => about = it.next().cloned(),
+            _ => words.push(w.clone()),
+        }
+    }
+    let message = words.join(" ").trim().to_string();
+    if message.is_empty() && file.is_none() {
+        return Err(TG_USAGE.into());
+    }
+    let who = crate::commands::caller::who_calls(None);
+    let area = who.as_ref().and_then(|w| w.get("area")).filter(|a| truthy(Some(a))).cloned();
+    let role = who.as_ref().and_then(|w| w.get("roles")).and_then(Value::as_array).and_then(|r| r.first()).and_then(|r| r.get("role")).and_then(Value::as_str).map(str::to_string);
+    let (target, prefix) = if let Some(wanted) = about {
+        let areas = crate::server::state::state().get("areas").and_then(Value::as_array).cloned().unwrap_or_default();
+        let a = resolve(&areas, &wanted)?;
+        (json!({ "area": a.get("id"), "project": a.get("project") }), String::new())
+    } else if let Some(a) = &area {
+        (json!({ "area": a.get("id"), "project": a.get("project") }), format!("«{}»: ", str_of(a, "name")))
+    } else if let Some(r) = &role {
+        let label = if r == "orchestrator" { String::new() } else { format!("«{}»: ", str_of(who.as_ref().unwrap(), "name").trim_matches(|c| c == '«' || c == '»')) };
+        (json!({ "role": r }), label)
+    } else {
+        return Err("Solo una sesión registrada en el tablero puede escribir a Alberto por Telegram.".into());
+    };
+    let text_out = format!("{prefix}{message}").trim().to_string();
+    let path = file.map(std::path::PathBuf::from);
+    let sent = crate::features::telegram::send(&text_out, path.as_deref(), &target)?;
+    println!("Enviado a Alberto por Telegram ({} mensaje(s)). Si responde a él, le llega a {}.", sent.len(), if target.get("area").is_some() { "esa sesión" } else { "esta sesión" });
+    Ok(0)
+}
+
 pub fn send(args: &Args) -> Result<i32, String> {
     let wanted = args.a().unwrap_or("").to_string();
     let message = args.rest(4);
@@ -133,6 +187,7 @@ mod tests {
     use super::*;
 
     fn areas() -> Vec<Value> {
+        crate::testkit::sandbox();
         vec![
             json!({ "id": "desarrollo-app", "name": "Desarrollo app", "sessionName": "Desarrollo app", "project": "cuentas" }),
             json!({ "id": "investigacio-n-inicial", "name": "Desarrollo app", "sessionName": "Investigación inicial", "project": "herrero-cerrajero" }),

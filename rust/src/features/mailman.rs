@@ -173,6 +173,10 @@ fn cli() -> String {
     config::cli()
 }
 
+pub fn log_line(m: &str) {
+    log(m);
+}
+
 fn log(m: &str) {
     crate::core::logfile::append_log(&DATA_DIR.join("mailman.log"), &format!("{} {m}\n", now()));
 }
@@ -572,7 +576,11 @@ fn compose_reminder(r: &Value, id: &str) -> String {
 }
 
 fn compose_relay(r: &Value, id: &str) -> String {
-    format!("Tablero: mensaje de {} para esta sesión, pasado por la orquestadora {}\n{}", me(), mark(id), js(r.get("text")))
+    if truthy(r.get("role")) {
+        return compose_role(&js(r.get("text")), id);
+    }
+    let how = if text(r, "via") == "telegram" { "por Telegram, respondiendo a un mensaje de esta sesión (si tienes que contestarle, hazlo con board.js tg)" } else { "pasado por la orquestadora" };
+    format!("Tablero: mensaje de {} para esta sesión, {how} {}\n{}", me(), mark(id), js(r.get("text")))
 }
 
 fn compose_role(text: &str, id: &str) -> String {
@@ -702,14 +710,14 @@ pub fn collect(d: &Doc, now_ms_opt: Option<i64>) -> Vec<Value> {
     }
     for r in records_of(d, "relays") {
         if pending_relay(&r) && due(r.get("delivery"), now) && holds::check_area(d, &js(r.get("id")), area_of(&r), Some(now)).is_empty() {
-            jobs.push(json!({ "kind": "relay", "area": r.get("area").cloned().unwrap_or(Value::Null), "ids": [r["id"]] }));
+            jobs.push(json!({ "kind": "relay", "area": r.get("area").cloned().unwrap_or(Value::Null), "role": r.get("role").cloned().unwrap_or(Value::Null), "ids": [r["id"]] }));
         }
     }
     jobs
 }
 
 fn pending_relay(r: &Value) -> bool {
-    truthy(r.get("area")) && !truthy(r.get("deliveredBy"))
+    (truthy(r.get("area")) || truthy(r.get("role"))) && !truthy(r.get("deliveredBy"))
 }
 
 fn job_ids(job: &Value) -> Vec<String> {

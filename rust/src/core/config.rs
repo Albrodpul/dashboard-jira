@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 pub fn workspace() -> PathBuf {
+    if cfg!(test) && std::env::var_os("TOWER_TEST_SANDBOX").is_none() {
+        panic!("a unit test reached the board folder before crate::testkit::sandbox(): call it first, or it would use the real board this shell points at");
+    }
     let w = std::env::var("TOWER_WORKSPACE").or_else(|_| std::env::var("TORRE_ESPACIO")).map(PathBuf::from).unwrap_or_else(|_| repo());
     std::path::absolute(w).unwrap_or_default()
 }

@@ -42,6 +42,7 @@ pub fn sandbox_with(extra: Value) -> &'static Sandbox {
         }
         std::fs::write(workspace.join("board.config.json"), crate::core::json::stringify(&config)).unwrap();
         unsafe {
+            std::env::set_var("TOWER_TEST_SANDBOX", "1");
             std::env::set_var("TOWER_WORKSPACE", &workspace);
             std::env::set_var("TOWER_DATA", &data);
             std::env::set_var("HOME", &home);
@@ -67,6 +68,14 @@ static LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 pub fn fresh() -> MutexGuard<'static, ()> {
     let sb = sandbox();
     let guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    assert!(
+        real(&crate::core::data::DATA_DIR) == real(&sb.data) && crate::core::data::DB_FILE.parent().is_some_and(|d| real(d).starts_with(real(&std::env::temp_dir()))) && real(&crate::core::config::workspace()) == real(&sb.workspace),
+        "a test touched the real board before the sandbox was set up (data: {}, db: {}, workspace: {}); refusing to wipe it",
+        crate::core::data::DATA_DIR.display(),
+        crate::core::data::DB_FILE.display(),
+        crate::core::config::workspace().display()
+    );
     crate::core::data::with_db(|c| c.execute_batch("DELETE FROM documents WHERE key <> 'schema'").unwrap());
     for entry in std::fs::read_dir(&sb.data).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().to_string();

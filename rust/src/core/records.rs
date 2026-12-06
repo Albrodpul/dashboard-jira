@@ -31,7 +31,7 @@ const fn list(id: &'static str, cap: Option<usize>) -> Spec {
     Spec { kind: Kind::List, id, cap, ascending: false, at: None }
 }
 
-pub const SPECS: [(&str, Spec); 18] = [
+pub const SPECS: [(&str, Spec); 19] = [
     ("config", map()),
     ("aliases", map()),
     ("seenEpics", map()),
@@ -39,6 +39,7 @@ pub const SPECS: [(&str, Spec); 18] = [
     ("sessionOverrides", map()),
     ("projectDefs", map()),
     ("contextTidies", map()),
+    ("telegram", map()),
     ("deployments", list("id", Some(40))),
     ("messages", list("id", Some(60))),
     ("followUps", list("at", Some(120))),

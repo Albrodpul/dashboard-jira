@@ -223,6 +223,11 @@ fn post_with_ureq(url: &str, headers: &[(String, String)], body: &[u8]) -> Resul
 }
 
 pub fn send_push(kind: &str, force: bool, text: Option<&str>) -> usize {
+    if let Some(t) = text.filter(|t| !t.is_empty()) {
+        if kind == "board" || !crate::core::hours::resting(None) {
+            crate::features::telegram::mirror_push(kind, t);
+        }
+    }
     send_push_with(kind, force, text, &post_with_ureq)
 }
 
