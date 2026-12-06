@@ -44,7 +44,7 @@ pub fn pause(ms: u64) {
     std::thread::sleep(std::time::Duration::from_millis(ms));
 }
 
-fn defaults() -> [(&'static str, Value); 14] {
+fn defaults() -> [(&'static str, Value); 15] {
     [
         ("tasks", json!({})),
         ("aliases", json!({})),
@@ -59,6 +59,7 @@ fn defaults() -> [(&'static str, Value); 14] {
         ("restrictions", json!([])),
         ("deliveries", json!([])),
         ("reminders", json!([])),
+        ("relays", json!([])),
         ("github", json!({ "events": [], "names": {} })),
     ]
 }

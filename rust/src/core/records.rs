@@ -31,7 +31,7 @@ const fn list(id: &'static str, cap: Option<usize>) -> Spec {
     Spec { kind: Kind::List, id, cap, ascending: false, at: None }
 }
 
-pub const SPECS: [(&str, Spec); 17] = [
+pub const SPECS: [(&str, Spec); 18] = [
     ("config", map()),
     ("aliases", map()),
     ("seenEpics", map()),
@@ -46,6 +46,7 @@ pub const SPECS: [(&str, Spec); 17] = [
     ("permissionRules", Spec { kind: Kind::List, id: "key", cap: None, ascending: true, at: None }),
     ("restrictions", Spec { kind: Kind::List, id: "id", cap: None, ascending: false, at: Some("createdAt") }),
     ("deliveries", list("id", Some(120))),
+    ("relays", list("id", Some(60))),
     ("refreshRequest", doc()),
     ("lastReview", doc()),
     ("contextTidy", doc()),

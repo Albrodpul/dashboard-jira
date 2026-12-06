@@ -4,5 +4,6 @@ pub mod delivery;
 pub mod followup;
 pub mod holds;
 pub mod orchestration;
+pub mod relay;
 pub mod server;
 pub mod tasks;

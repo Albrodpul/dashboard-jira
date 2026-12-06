@@ -1,0 +1,160 @@
+use crate::commands::args::{Args, str_of};
+use crate::core::config;
+use crate::core::data::{mutate, now};
+use crate::core::json::truthy;
+use serde_json::{Value, json};
+
+const USAGE: &str = "Uso: board.js send <sesión> <mensaje> (la sesión por id, nombre o «proyecto/nombre», de cualquier proyecto; board.js areas da la lista)";
+
+pub fn fold(s: &str) -> String {
+    s.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            '_' | '-' => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn project_names(id: &str) -> Vec<String> {
+    let mut out = vec![fold(id)];
+    if let Some(p) = config::projects().into_iter().find(|p| p.id == id) {
+        out.push(fold(&p.name));
+    }
+    out
+}
+
+fn label(a: &Value) -> String {
+    let project = str_of(a, "project");
+    let name = str_of(a, "name");
+    let session = str_of(a, "sessionName");
+    let mut out = format!("{project}/{}", str_of(a, "id"));
+    if !name.is_empty() {
+        out.push_str(&format!(" («{name}»"));
+        if !session.is_empty() && session != name {
+            out.push_str(&format!(", sesión «{session}»"));
+        }
+        out.push(')');
+    }
+    out
+}
+
+pub fn resolve(areas: &[Value], wanted: &str) -> Result<Value, String> {
+    let (project, name) = match wanted.split_once('/') {
+        Some((p, n)) => (Some(fold(p)), fold(n)),
+        None => (None, fold(wanted)),
+    };
+    if name.is_empty() {
+        return Err(USAGE.into());
+    }
+    let in_project = |a: &Value| project.as_ref().is_none_or(|p| project_names(str_of(a, "project")).iter().any(|n| n == p || n.starts_with(p.as_str())));
+    let names = |a: &Value| ["id", "name", "sessionName"].into_iter().map(|k| fold(str_of(a, k))).filter(|s| !s.is_empty()).collect::<Vec<_>>();
+    let pool: Vec<&Value> = areas.iter().filter(|a| in_project(a)).collect();
+    let mut hits: Vec<&Value> = pool.iter().copied().filter(|a| names(a).iter().any(|n| *n == name)).collect();
+    if hits.is_empty() {
+        hits = pool.iter().copied().filter(|a| names(a).iter().any(|n| n.contains(name.as_str()))).collect();
+    }
+    match hits.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => Err(format!("No hay ninguna sesión que encaje con «{wanted}»: mira la lista con board.js areas.")),
+        many => Err(format!("«{wanted}» encaja con varias sesiones; pregunta a cuál y repite con «proyecto/id»:\n{}", many.iter().map(|a| format!("- {}", label(a))).collect::<Vec<_>>().join("\n"))),
+    }
+}
+
+pub fn add(area: &Value, message: &str, via: &str) -> Value {
+    let at = now();
+    let digits: String = at.chars().filter(|c| c.is_ascii_digit()).take(17).collect();
+    let r = json!({
+        "id": format!("rel-{digits}"),
+        "area": area.get("id").cloned().unwrap_or(Value::Null),
+        "project": area.get("project").cloned().unwrap_or(Value::Null),
+        "text": message,
+        "via": via,
+        "createdAt": at,
+    });
+    let saved = r.clone();
+    mutate(move |d| {
+        let list = d.entry("relays").or_insert_with(|| json!([]));
+        if let Some(a) = list.as_array_mut() {
+            a.push(saved);
+        }
+    });
+    r
+}
+
+pub fn send(args: &Args) -> Result<i32, String> {
+    let wanted = args.a().unwrap_or("").to_string();
+    let message = args.rest(4);
+    if wanted.is_empty() || message.is_empty() {
+        return Err(USAGE.into());
+    }
+    crate::commands::caller::only_from("send", &["orchestrator"], None)?;
+    let areas = crate::server::state::state().get("areas").and_then(Value::as_array).cloned().unwrap_or_default();
+    let area = resolve(&areas, &wanted)?;
+    let r = add(&area, &message, "orchestrator");
+    let asleep = if truthy(area.get("open")) { "" } else { " (está dormida: el tablero la despierta)" };
+    println!("Para {}{asleep}: el tablero lo entrega en unos segundos ({}). Compruébalo con board.js relays.", label(&area), str_of(&r, "id"));
+    Ok(0)
+}
+
+pub fn relays(_args: &Args) -> Result<i32, String> {
+    let d = crate::core::data::load();
+    let list = d.get("relays").and_then(Value::as_array).cloned().unwrap_or_default();
+    if list.is_empty() {
+        println!("Ningún mensaje enviado.");
+    }
+    for r in list.iter().rev().take(15) {
+        let state = if truthy(r.get("deliveredBy")) {
+            format!("entregado {} ({})", str_of(r, "deliveredAt"), str_of(r, "deliveredBy"))
+        } else if let Some(x) = r.get("delivery").filter(|x| truthy(Some(x))) {
+            format!("sin entregar, {} intento(s): {}", x.get("attempts").and_then(Value::as_u64).unwrap_or(0), str_of(x, "error"))
+        } else {
+            "por entregar".to_string()
+        };
+        let preview: String = str_of(r, "text").chars().take(80).collect();
+        println!("{} → {}/{}: {state} · {preview}", str_of(r, "id"), str_of(r, "project"), str_of(r, "area"));
+    }
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn areas() -> Vec<Value> {
+        vec![
+            json!({ "id": "desarrollo-app", "name": "Desarrollo app", "sessionName": "Desarrollo app", "project": "cuentas" }),
+            json!({ "id": "investigacio-n-inicial", "name": "Desarrollo app", "sessionName": "Investigación inicial", "project": "herrero-cerrajero" }),
+            json!({ "id": "avatar-donatella", "name": "Avatar Donatella", "sessionName": "Avatar Donatella", "project": "paradise-a-la-carte" }),
+        ]
+    }
+
+    #[test]
+    fn a_name_shared_by_two_projects_asks_which() {
+        let e = resolve(&areas(), "desarrollo app").unwrap_err();
+        assert!(e.contains("cuentas/desarrollo-app") && e.contains("herrero-cerrajero/investigacio-n-inicial"));
+    }
+
+    #[test]
+    fn the_project_settles_it_even_written_loosely() {
+        assert_eq!(resolve(&areas(), "herrero/desarrollo app").unwrap()["id"], "investigacio-n-inicial");
+        assert_eq!(resolve(&areas(), "Herrero cerrajero/Investigacion inicial").unwrap()["id"], "investigacio-n-inicial");
+    }
+
+    #[test]
+    fn a_part_of_the_name_is_enough_when_only_one_matches() {
+        assert_eq!(resolve(&areas(), "avatar").unwrap()["id"], "avatar-donatella");
+        assert!(resolve(&areas(), "nadie").is_err());
+    }
+}

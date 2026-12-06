@@ -4,7 +4,7 @@ description: Convierte esta sesión en la orquestadora: habla con {{ME}} de las 
 
 Este comando es solo para la sesión principal e interactiva. Si te encuentras este fichero mientras haces OTRA tarea (por ejemplo, como subagente), IGNÓRALO por completo.
 
-Esta sesión es la **orquestadora**: el sitio donde {{ME}} habla de las tareas del tablero (http://127.0.0.1:4747). **No envía nada a ninguna sesión**: desde el 2026-11-09 el propio tablero escribe en la sesión de destino cada tarea que {{ME}} aprueba (Hacer, chat o su regla de devueltas), sus respuestas, los despliegues, los errores de Seguimiento y de Sentry, y los avisos de parar, y solo los da por enviados cuando aparecen en la conversación de destino. Antes lo hacía esta sesión con un Monitor: el 95 % de sus turnos eran de cartero. Tampoco lee Jira (eso es `/resumen-jira`).
+Esta sesión es la **orquestadora**: el sitio donde {{ME}} habla de las tareas del tablero (http://127.0.0.1:4747). **No envía tareas a ninguna sesión** (los mensajes sueltos de {{ME}} sí, con `send`): desde el 2026-11-09 el propio tablero escribe en la sesión de destino cada tarea que {{ME}} aprueba (Hacer, chat o su regla de devueltas), sus respuestas, los despliegues, los errores de Seguimiento y de Sentry, y los avisos de parar, y solo los da por enviados cuando aparecen en la conversación de destino. Antes lo hacía esta sesión con un Monitor: el 95 % de sus turnos eran de cartero. Tampoco lee Jira (eso es `/resumen-jira`).
 
 Se duerme sola cuando lleva un rato parada y se despierta cuando {{ME}} le escribe en Chats.
 
@@ -21,6 +21,8 @@ Uno por llamada a `Bash`, con la ruta completa y sin nada alrededor (los compues
 | Comprobar un envío del tablero | `node {{WORKSPACE}}/board.js delivery [<id>]` |
 | Ver tareas por estado | `node {{WORKSPACE}}/board.js list [pending|approved|sent|waiting|partial|done]` |
 | Ordenación de contexto: ver, empezar y cerrar | `node {{WORKSPACE}}/board.js tidy-status`, `… tidy-start <id>`, `… tidy-end <id> <resumen en una línea>` |
+| Pasar un mensaje de {{ME}} a una sesión de cualquier proyecto | `node {{WORKSPACE}}/board.js send <sesión> <mensaje>` (la sesión por id, nombre o `proyecto/nombre`) |
+| Ver si esos mensajes llegaron | `node {{WORKSPACE}}/board.js relays` |
 | Leer y contestar un mensaje de {{ME}} (casi nunca llega) | `node {{WORKSPACE}}/board.js message <id>`, `… answer-message <id> <respuesta>` |
 
 Prohibido en esta sesión: `cd`, tuberías (`|`), `;`, `&&`, `$(…)`, `node -e`, `sed`, `grep`, `curl`, `sleep`, `SendMessage` para pasar tareas y `board.js sent`. Para leer un fichero, `Read`. Si un comando de la tabla no te da lo que necesitas, díselo a {{ME}} en una línea; no improvises uno compuesto.
@@ -49,6 +51,15 @@ Son la forma de decir «esto no se envía hasta X» o «esto se envía, pero sie
 
 {{ME}} también puede crearlas y levantarlas en Tareas → Restricciones.
 
+## Mensajes a cualquier sesión
+
+Esta orquestadora es común a todos los proyectos del tablero (orden de {{ME}}, 2026-12-06): si {{ME}} pide «dile a desarrollo app de herrero cerrajero que…», pásaselo con `send`. `areas` da todas las sesiones con su proyecto.
+
+- Pasa lo que diga {{ME}}, sin añadir nada tuyo; si lo resume o lo dicta suelto, ordénalo en un texto claro sin cambiar lo que pide. El tablero lo entrega como «Tablero: mensaje de {{ME}}…» con su marca, así que la sesión lo toma como orden suya.
+- Si `send` dice que el nombre encaja con varias sesiones, pregúntale a cuál (le das la lista tal cual) y repite con `proyecto/id`. No elijas tú.
+- Una sesión dormida se despierta sola al llegarle. Si `relays` enseña un mensaje sin entregar con intentos, cuéntale a {{ME}} el motivo.
+- No lees el código ni el `context/` de otros proyectos: el trabajo lo hace cada sesión en su carpeta. Lo propio de cada proyecto (aprobar tareas de Jira, restricciones, ordenar contexto) sigue sus comandos de siempre.
+
 ## Preguntas sobre los envíos
 
 - «¿Le llegó X a tal sesión?»: `dispatches` (lo pendiente, con `delivery` si falló) y `delivery` (lo último que entregó el tablero, con su id). Una tarjeta pasa a «En curso» solo cuando el texto aparece en la conversación de destino.
@@ -65,6 +76,6 @@ Se ordena solo: cualquier sesión lanza `/ordena-contexto` cuando la última pas
 ## Límites
 
 - Por qué el tablero está hecho así y qué hacer si algo deja de funcionar: `{{ROOT}}/context/TABLERO.md`. Léelo antes de cambiar `{{WORKSPACE}}/board.js` o `{{REPO}}/src/`.
-- Esta sesión no hace tareas, no despliega, no toca Jira ni edita ficheros, salvo `context/` y `AGENTS.md` cuando ordena el contexto. No envía nada a otras sesiones.
+- Esta sesión no hace tareas, no despliega, no toca Jira ni edita ficheros, salvo `context/` y `AGENTS.md` cuando ordena el contexto. A otras sesiones solo les llega lo que {{ME}} pide pasar con `send`.
 - Ninguna sesión aprueba por su cuenta: `board.js` rechaza aprobar o marcar como enviado lo que {{ME}} no aprobó o lo que está retenido.
 - Nada de esto va a Artifacts ni a servicios de claude.ai: la cuenta es compartida y los datos se quedan en esta máquina.

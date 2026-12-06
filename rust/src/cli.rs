@@ -1,8 +1,8 @@
 //! Port of src/cli.js.
 use crate::commands::args::{Args, Command};
-use crate::commands::{delivery, followup, holds, orchestration, server, tasks};
+use crate::commands::{delivery, followup, holds, orchestration, relay, server, tasks};
 
-pub const USAGE: &str = "Uso: node board.js serve | ensure | restart | add [json] | task-new \"<title>\" [description] [--project id] | list [status] | update <key> [json] | approve-chat <key> <area> | report [text] | reporter | board-session | watch [reports|dispatches|board] | host | refresh-request | sessions [json] | epics [json] | jira-epics | open <session> | areas | trust <session> on|off | dispatches | attachments <key> | done | partial | question | comment | delivered | sent | reply | changes | orchestrator | deployments | deployment-update | startup | push-test | followup | followup-error | error-sent | error-result | sentry-sent | sentry-result | followup-status | people | person-add | person-accounts | claude-token [--setup|--import|--export|--remove] | tidy-status | tidy-start | tidy-end | message | answer-message | progress | counted | learning-read | cause | hold add|list|release|check | delivery <id> | jira-setup [ISSUE-KEY] [reviewer name]";
+pub const USAGE: &str = "Uso: node board.js serve | ensure | restart | add [json] | task-new \"<title>\" [description] [--project id] | list [status] | update <key> [json] | approve-chat <key> <area> | report [text] | reporter | board-session | watch [reports|dispatches|board] | host | refresh-request | sessions [json] | epics [json] | jira-epics | open <session> | areas | trust <session> on|off | dispatches | attachments <key> | done | partial | question | comment | delivered | sent | reply | changes | orchestrator | deployments | deployment-update | startup | push-test | followup | followup-error | error-sent | error-result | sentry-sent | sentry-result | followup-status | people | person-add | person-accounts | claude-token [--setup|--import|--export|--remove] | tidy-status | tidy-start | tidy-end | message | answer-message | progress | counted | learning-read | cause | hold add|list|release|check | delivery <id> | send <session> <message> | relays | jira-setup [ISSUE-KEY] [reviewer name]";
 
 pub fn command(name: &str) -> Option<Command> {
     let found: Command = match name {
@@ -65,6 +65,8 @@ pub fn command(name: &str) -> Option<Command> {
         "followup-status" => followup::followup_status,
         "hold" => holds::hold,
         "delivery" => delivery::delivery,
+        "send" => relay::send,
+        "relays" => relay::relays,
         _ => return None,
     };
     Some(found)

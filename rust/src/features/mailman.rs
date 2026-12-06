@@ -571,6 +571,10 @@ fn compose_reminder(r: &Value, id: &str) -> String {
     )
 }
 
+fn compose_relay(r: &Value, id: &str) -> String {
+    format!("Tablero: mensaje de {} para esta sesión, pasado por la orquestadora {}\n{}", me(), mark(id), js(r.get("text")))
+}
+
 fn compose_role(text: &str, id: &str) -> String {
     format!("{text} {}", mark(id))
 }
@@ -696,7 +700,16 @@ pub fn collect(d: &Doc, now_ms_opt: Option<i64>) -> Vec<Value> {
             jobs.push(json!({ "kind": "reminder", "area": r.get("area").cloned().unwrap_or(Value::Null), "ids": [r["id"]] }));
         }
     }
+    for r in records_of(d, "relays") {
+        if pending_relay(&r) && due(r.get("delivery"), now) && holds::check_area(d, &js(r.get("id")), area_of(&r), Some(now)).is_empty() {
+            jobs.push(json!({ "kind": "relay", "area": r.get("area").cloned().unwrap_or(Value::Null), "ids": [r["id"]] }));
+        }
+    }
     jobs
+}
+
+fn pending_relay(r: &Value) -> bool {
+    truthy(r.get("area")) && !truthy(r.get("deliveredBy"))
 }
 
 fn job_ids(job: &Value) -> Vec<String> {
@@ -722,6 +735,7 @@ fn items_of(d: &Doc, job: &Value) -> Vec<Value> {
         "tidy" => tidies(d).into_iter().filter(|o| truthy(Some(o)) && has(o) && text(o, "status") == "approved" && !truthy(o.get("notifiedAt"))).collect(),
         "role" => vec![job.get("text").cloned().unwrap_or(Value::Null)],
         "reminder" => records_of(d, "reminders").into_iter().filter(|r| has(r) && reminders::is_due(r, None) && holds::check_area(d, &js(r.get("id")), area_of(r), None).is_empty()).collect(),
+        "relay" => records_of(d, "relays").into_iter().filter(|r| has(r) && pending_relay(r) && holds::check_area(d, &js(r.get("id")), area_of(r), None).is_empty()).collect(),
         _ => Vec::new(),
     }
 }
@@ -745,6 +759,7 @@ fn compose(d: &Doc, job: &Value, items: &[Value], id: &str, attachments: &Value)
         "stop" => compose_stop(items, id),
         "tidy" => compose_tidy(&items[0], id),
         "reminder" => compose_reminder(&items[0], id),
+        "relay" => compose_relay(&items[0], id),
         _ => compose_role(&joined(items.first()), id),
     }
 }
@@ -807,6 +822,13 @@ fn each_record(d: &mut Doc, job: &Value, ids: &[String], f: &mut dyn FnMut(&mut 
         }
         "reminder" => {
             for r in d.get_mut("reminders").and_then(Value::as_array_mut).into_iter().flatten() {
+                if has(r) {
+                    f(r, None);
+                }
+            }
+        }
+        "relay" => {
+            for r in d.get_mut("relays").and_then(Value::as_array_mut).into_iter().flatten() {
                 if has(r) {
                     f(r, None);
                 }
@@ -894,6 +916,13 @@ fn mark_delivered(d: &mut Doc, job: &Value, ids: &[String], id: &str, at: &str) 
             "reminder" => {
                 let day = reminders::madrid(Some(parse(at).unwrap_or(0))).day;
                 assign(x, vec![("lastDay", Value::from(day)), ("lastSentAt", Value::from(at)), ("deliveredBy", Value::from(id))]);
+                remove_keys(x, &["delivery"]);
+            }
+            "relay" => {
+                if truthy(x.get("deliveredBy")) {
+                    return;
+                }
+                assign(x, vec![("deliveredAt", Value::from(at)), ("deliveredBy", Value::from(id))]);
                 remove_keys(x, &["delivery"]);
             }
             _ => {}

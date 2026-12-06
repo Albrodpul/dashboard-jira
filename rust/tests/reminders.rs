@@ -118,3 +118,24 @@ fn a_reminder_that_ran_out_of_attempts_one_day_is_tried_again_the_next_day() {
     assert_eq!(mailman::collect(&load(), at("2026-11-14T12:00:00Z")).len(), 0);
     assert_eq!(mailman::collect(&load(), at("2026-11-16T07:30:00Z")).len(), 1);
 }
+
+#[test]
+fn a_message_from_the_orchestrator_is_typed_once_into_a_session_of_another_project() {
+    let (_g, typed) = setup();
+    mutate(|d| {
+        d.insert("relays".into(), json!([{ "id": "rel-1", "area": "herrero", "project": "herrero-cerrajero", "text": "Revisa el login de la app.", "via": "orchestrator", "createdAt": "2026-12-06T10:00:00.000Z" }]));
+        d.insert("deliveries".into(), json!([]));
+        d.insert("restrictions".into(), json!([]));
+    });
+    for job in mailman::collect(&load(), None) {
+        test_hooks::run_job(&job);
+    }
+    let typed = typed.lock().unwrap().clone();
+    assert_eq!(typed.len(), 1);
+    assert_eq!(typed[0].0, CONV);
+    assert!(typed[0].1.starts_with("Tablero: mensaje de "));
+    assert!(typed[0].1.contains("Revisa el login de la app."));
+    assert!(typed[0].1.contains(&typed[0].2));
+    assert!(load()["relays"][0]["deliveredBy"].is_string());
+    assert_eq!(mailman::collect(&load(), None).iter().filter(|j| j["kind"] == "relay").count(), 0);
+}
