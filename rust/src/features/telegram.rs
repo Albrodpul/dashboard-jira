@@ -210,6 +210,11 @@ pub fn handle(token: &str, update: &Value) {
             crate::commands::relay::add(&area_value, &text, "telegram");
             reply(token, chat, message_id, &format!("Pasado a «{}».", area_named(area)));
         }
+        None if target.as_ref().and_then(|t| t.get("role")).and_then(Value::as_str).is_some_and(|r| r != "orchestrator") => {
+            let role = target.as_ref().and_then(|t| t.get("role")).and_then(Value::as_str).unwrap_or("").to_string();
+            crate::commands::relay::add_for_role(&role, &format!("Tablero: mensaje de {} por Telegram, respondiendo a un mensaje de esta sesión (contéstale con board.js tg).\n{text}", *crate::commands::args::ME));
+            reply(token, chat, message_id, "Pasado a la sesión que te escribió.");
+        }
         None => {
             let quoted = m.get("reply_to_message").and_then(|r| r.get("text").or(r.get("caption"))).and_then(Value::as_str).map(|q| format!(" (respondiendo a tu mensaje «{}»)", cut(q, 300))).unwrap_or_default();
             crate::commands::relay::add_for_role("orchestrator", &format!("Tablero: mensaje de {} por Telegram{quoted}. Contéstale por Telegram con board.js tg; si es para otra sesión, pásaselo con board.js send.\n{text}", *crate::commands::args::ME));
