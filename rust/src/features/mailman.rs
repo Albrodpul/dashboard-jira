@@ -1256,14 +1256,19 @@ fn dest_key(job: &Value) -> String {
 
 pub fn tick() {
     let e = env();
-    if !(e.primary)() || (e.resting)() {
+    if !(e.primary)() {
         return;
     }
+    let resting = (e.resting)();
     if !RECOVERED.swap(true, Ordering::SeqCst) {
         recover();
     }
     let mut jobs = collect(&load(), None);
-    jobs.extend(std::mem::take(&mut *ROLE_QUEUE.lock().unwrap_or_else(|p| p.into_inner())));
+    if resting {
+        jobs.retain(|j| text(j, "kind") == "relay");
+    } else {
+        jobs.extend(std::mem::take(&mut *ROLE_QUEUE.lock().unwrap_or_else(|p| p.into_inner())));
+    }
     for job in jobs {
         let k = dest_key(&job);
         {

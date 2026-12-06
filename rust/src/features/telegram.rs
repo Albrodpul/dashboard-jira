@@ -217,6 +217,8 @@ pub fn handle(token: &str, update: &Value) {
         }
         None => {
             let quoted = m.get("reply_to_message").and_then(|r| r.get("text").or(r.get("caption"))).and_then(Value::as_str).map(|q| format!(" (respondiendo a tu mensaje «{}»)", cut(q, 300))).unwrap_or_default();
+            let _ = call(token, "sendChatAction", &json!({ "chat_id": chat, "action": "typing" }), 10);
+            reply(token, chat, message_id, "Recibido, lo miro y te digo.");
             crate::commands::relay::add_for_role("orchestrator", &format!("Tablero: mensaje de {} por Telegram{quoted}. Contéstale por Telegram con board.js tg; si es para otra sesión, pásaselo con board.js send.\n{text}", *crate::commands::args::ME));
         }
     }

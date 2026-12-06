@@ -139,3 +139,35 @@ fn a_message_from_the_orchestrator_is_typed_once_into_a_session_of_another_proje
     assert!(load()["relays"][0]["deliveredBy"].is_string());
     assert_eq!(mailman::collect(&load(), None).iter().filter(|j| j["kind"] == "relay").count(), 0);
 }
+
+#[test]
+fn a_relay_is_delivered_even_on_a_rest_day() {
+    let (_g, typed) = setup();
+    let t = typed.clone();
+    test_hooks::set_env(Some(Env {
+        state: Arc::new(|| json!({ "areas": [{ "id": "herrero", "name": "Herrero", "conversation": CONV, "sessionName": "Herrero", "open": true, "ref": null, "repeatedName": false }] })),
+        live: Arc::new(|| vec![json!({ "conversation": CONV, "started": "2026-01-01T00:00:00.000Z" })]),
+        open: Arc::new(|_| {}),
+        hosted: Arc::new(|_| true),
+        type_into: Arc::new(move |c, text, token| {
+            t.lock().unwrap().push((c.to_string(), text.to_string(), token.to_string()));
+            json!({ "ok": true })
+        }),
+        send_message: Arc::new(|_, _, _, _| json!({ "ok": false, "error": "no" })),
+        push: Arc::new(|_| {}),
+        primary: Arc::new(|| true),
+        resting: Arc::new(|| true),
+        ..Env::stub()
+    }));
+    mutate(|d| {
+        d.insert("relays".into(), json!([{ "id": "rel-2", "area": "herrero", "text": "Hola desde Telegram.", "via": "telegram", "createdAt": "2026-12-06T10:00:00.000Z" }]));
+        d.insert("reminders".into(), json!([with(json!({ "from": "2000-01-01", "until": "2999-12-31", "time": "00:00" }))]));
+        d.insert("deliveries".into(), json!([]));
+        d.insert("restrictions".into(), json!([]));
+    });
+    mailman::tick();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let typed = typed.lock().unwrap().clone();
+    assert_eq!(typed.len(), 1, "{typed:?}");
+    assert!(typed[0].1.contains("Hola desde Telegram."));
+}
