@@ -29,6 +29,7 @@ pub fn command(name: &str) -> Option<Command> {
         "open" => tasks::open,
         "areas" => tasks::areas,
         "trust" => tasks::trust,
+        "yolo-at" => tasks::yolo_at,
         "learning-read" => tasks::learning_read,
         "cause" => tasks::cause,
         "done" => tasks::done,

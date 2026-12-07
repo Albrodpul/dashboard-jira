@@ -588,6 +588,15 @@ pub fn handle_config(input: &Value) -> Res {
             let on = is_true(input, "yolo");
             c.insert("yolo".into(), json!(on));
             c.insert("yoloAt".into(), if on { json!(now()) } else { Value::Null });
+            if on {
+                c.shift_remove("yoloStartAt");
+            }
+        }
+        if has("yoloStartAt") {
+            match input.get("yoloStartAt").and_then(Value::as_str).and_then(crate::core::time::parse) {
+                Some(ms) => c.insert("yoloStartAt".into(), json!(crate::core::time::iso(ms))),
+                None => c.shift_remove("yoloStartAt"),
+            };
         }
         if has("paused") {
             let on = is_true(input, "paused");

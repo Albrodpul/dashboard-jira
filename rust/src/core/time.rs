@@ -62,6 +62,13 @@ pub fn madrid(ms: i64) -> Clock {
     Clock { weekday: DAYS[wd], weekend: wd >= 5, hour: d.hour(), minute: d.minute(), min: d.hour() * 60 + d.minute(), day: d.format("%Y-%m-%d").to_string() }
 }
 
+/// Milliseconds of a wall-clock time in Madrid ("YYYY-MM-DD", hour, minute).
+pub fn madrid_ms(day: &str, hour: u32, minute: u32) -> Option<i64> {
+    let d = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+    let t = d.and_hms_opt(hour, minute, 0)?;
+    Madrid.from_local_datetime(&t).earliest().map(|x| x.timestamp_millis())
+}
+
 pub fn madrid_now() -> Clock {
     madrid(now_ms())
 }

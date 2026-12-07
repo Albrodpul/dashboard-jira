@@ -545,6 +545,67 @@ pub fn trust(args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+const YOLO_AT_USAGE: &str = "Uso: board.js yolo-at <HH:MM | AAAA-MM-DD HH:MM | off> (hora de Madrid; sin día, la próxima vez que llegue esa hora). Sin argumentos dice lo programado";
+
+pub fn parse_yolo_at(words: &str, now_ms: i64) -> Option<i64> {
+    use crate::core::time::{madrid, madrid_ms};
+    let parts: Vec<&str> = words.split(|c: char| c.is_whitespace() || c == 'T').filter(|w| !w.is_empty()).collect();
+    let (day, hm) = match parts.as_slice() {
+        [hm] => (None, *hm),
+        [day, hm] => (Some(day.to_string()), *hm),
+        _ => return None,
+    };
+    let (h, m) = hm.split_once(':').map(|(h, m)| (h.parse::<u32>().ok(), m.parse::<u32>().ok())).unwrap_or((hm.parse().ok(), Some(0)));
+    let (h, m) = (h?, m?);
+    match day {
+        Some(day) => madrid_ms(&day, h, m),
+        None => {
+            let today = madrid(now_ms).day;
+            let at = madrid_ms(&today, h, m)?;
+            if at > now_ms { Some(at) } else { madrid_ms(&madrid(at + 36 * 3_600_000).day, h, m) }
+        }
+    }
+}
+
+pub fn yolo_at(args: &Args) -> Result<i32, String> {
+    use crate::core::time::{iso, madrid, madrid_hhmm, now_ms};
+    let words = args.rest(3);
+    let when = |ms: i64| format!("{} a las {} (hora de Madrid)", madrid(ms).day, madrid_hhmm(ms));
+    if words.trim().is_empty() {
+        let d = crate::core::data::load();
+        let on = truthy(d.get("config").and_then(|c| c.get("yolo")));
+        match crate::features::yolo::start_at(&d) {
+            Some(ms) => println!("Modo YOLO {}; programado para encenderse el {}.", if on { "encendido" } else { "apagado" }, when(ms)),
+            None => println!("Modo YOLO {}; nada programado.", if on { "encendido" } else { "apagado" }),
+        }
+        return Ok(0);
+    }
+    crate::commands::caller::only_from("yolo-at", &["orchestrator", "board"], None)?;
+    if words.trim() == "off" {
+        mutate(|d| {
+            if let Some(c) = d.get_mut("config").and_then(Value::as_object_mut) {
+                c.shift_remove("yoloStartAt");
+            }
+        });
+        println!("Quitado el encendido programado del modo YOLO.");
+        return Ok(0);
+    }
+    let ms = parse_yolo_at(&words, now_ms()).ok_or_else(|| YOLO_AT_USAGE.to_string())?;
+    if ms <= now_ms() {
+        return Err(format!("El {} ya ha pasado.", when(ms)));
+    }
+    mutate(move |d| {
+        if !truthy(d.get("config")) {
+            d.insert("config".into(), json!({}));
+        }
+        if let Some(c) = d.get_mut("config").and_then(Value::as_object_mut) {
+            c.insert("yoloStartAt".into(), json!(iso(ms)));
+        }
+    });
+    println!("El modo YOLO se encenderá solo el {}. Para quitarlo: board.js yolo-at off.", when(ms));
+    Ok(0)
+}
+
 pub fn learning_read(_args: &Args) -> Result<i32, String> {
     let n = crate::jira::learning::read_jira()?;
     println!("{n} ticket(s) leídos de Jira para la pestaña Aprendizaje");
@@ -721,4 +782,28 @@ pub fn sent(args: &Args) -> Result<i32, String> {
 
 pub fn reply(args: &Args) -> Result<i32, String> {
     sent_or_reply(args)
+}
+
+#[cfg(test)]
+mod yolo_at_tests {
+    use super::parse_yolo_at;
+    use crate::core::time::parse;
+
+    #[test]
+    fn a_day_and_hour_are_madrid_time() {
+        let now = parse("2026-12-06T23:40:00Z").unwrap();
+        assert_eq!(parse_yolo_at("2026-12-07 09:00", now), parse("2026-12-07T08:00:00Z"));
+        assert_eq!(parse_yolo_at("2026-07-07T09:00", now), parse("2026-07-07T07:00:00Z"));
+    }
+
+    #[test]
+    fn an_hour_alone_is_the_next_time_it_comes() {
+        let late = parse("2026-12-06T23:40:00Z").unwrap();
+        assert_eq!(parse_yolo_at("9:00", late), parse("2026-12-07T08:00:00Z"));
+        let early = parse("2026-12-07T06:00:00Z").unwrap();
+        assert_eq!(parse_yolo_at("09:00", early), parse("2026-12-07T08:00:00Z"));
+        let after = parse("2026-12-07T09:00:00Z").unwrap();
+        assert_eq!(parse_yolo_at("9", after), parse("2026-12-08T08:00:00Z"));
+        assert_eq!(parse_yolo_at("mañana", after), None);
+    }
 }

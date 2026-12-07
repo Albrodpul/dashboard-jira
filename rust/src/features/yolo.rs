@@ -168,11 +168,37 @@ fn creating_now() -> bool {
     CREATING.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|h| !h.is_finished())
 }
 
+pub fn start_at(d: &Doc) -> Option<i64> {
+    d.get("config").and_then(|c| c.get("yoloStartAt")).and_then(Value::as_str).and_then(crate::core::time::parse)
+}
+
+fn start_if_due(d: &Doc) -> bool {
+    let Some(at) = start_at(d) else { return false };
+    if now_ms() < at {
+        return false;
+    }
+    mutate(|d| {
+        if let Some(c) = d.get_mut("config").and_then(Value::as_object_mut) {
+            c.insert("yolo".into(), json!(true));
+            c.insert("yoloAt".into(), json!(now()));
+            c.shift_remove("yoloStartAt");
+        }
+    });
+    log("modo YOLO encendido a la hora programada");
+    if crate::features::telegram::token().is_some() {
+        let _ = crate::features::telegram::send("Tablero: el modo YOLO se ha encendido a la hora programada.", None, &json!({ "role": "orchestrator" }));
+    }
+    true
+}
+
 pub fn tick() {
     if !crate::cluster::cluster::primary_now() {
         return;
     }
-    let d = load();
+    let mut d = load();
+    if start_if_due(&d) {
+        d = load();
+    }
     if !on(&d) {
         return;
     }

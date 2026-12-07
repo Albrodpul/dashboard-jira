@@ -50,6 +50,10 @@ fn label(a: &Value) -> String {
     out
 }
 
+pub fn is_board(wanted: &str) -> bool {
+    matches!(fold(wanted).as_str(), "board" | "tablero" | "sesion del tablero" | "la sesion del tablero" | "el tablero")
+}
+
 pub fn resolve(areas: &[Value], wanted: &str) -> Result<Value, String> {
     let (project, name) = match wanted.split_once('/') {
         Some((p, n)) => (Some(fold(p)), fold(n)),
@@ -154,6 +158,11 @@ pub fn send(args: &Args) -> Result<i32, String> {
         return Err(USAGE.into());
     }
     crate::commands::caller::only_from("send", &["orchestrator"], None)?;
+    if is_board(&wanted) {
+        let r = add_for_role("board", &format!("Tablero: mensaje de la orquestadora para la sesión del tablero.\n{message}"));
+        println!("Para la sesión del tablero: el tablero lo entrega en unos segundos ({}). Compruébalo con board.js relays.", str_of(&r, "id"));
+        return Ok(0);
+    }
     let areas = crate::server::state::state().get("areas").and_then(Value::as_array).cloned().unwrap_or_default();
     let area = resolve(&areas, &wanted)?;
     let r = add(&area, &message, "orchestrator");
@@ -205,6 +214,12 @@ mod tests {
     fn the_project_settles_it_even_written_loosely() {
         assert_eq!(resolve(&areas(), "herrero/desarrollo app").unwrap()["id"], "investigacio-n-inicial");
         assert_eq!(resolve(&areas(), "Herrero cerrajero/Investigacion inicial").unwrap()["id"], "investigacio-n-inicial");
+    }
+
+    #[test]
+    fn the_board_session_is_known_by_its_role() {
+        assert!(is_board("Tablero") && is_board("board") && is_board("sesión del tablero"));
+        assert!(!is_board("Tablero prueba"));
     }
 
     #[test]

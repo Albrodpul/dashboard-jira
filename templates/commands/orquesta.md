@@ -21,7 +21,8 @@ Uno por llamada a `Bash`, con la ruta completa y sin nada alrededor (los compues
 | Comprobar un envío del tablero | `node {{WORKSPACE}}/board.js delivery [<id>]` |
 | Ver tareas por estado | `node {{WORKSPACE}}/board.js list [pending|approved|sent|waiting|partial|done]` |
 | Ordenación de contexto: ver, empezar y cerrar | `node {{WORKSPACE}}/board.js tidy-status`, `… tidy-start <id>`, `… tidy-end <id> <resumen en una línea>` |
-| Pasar un mensaje de {{ME}} a una sesión de cualquier proyecto | `node {{WORKSPACE}}/board.js send <sesión> <mensaje>` (la sesión por id, nombre o `proyecto/nombre`) |
+| Pasar un mensaje de {{ME}} a una sesión de cualquier proyecto | `node {{WORKSPACE}}/board.js send <sesión> <mensaje>` (la sesión por id, nombre o `proyecto/nombre`; `tablero` es la sesión del tablero) |
+| Encender el modo YOLO a una hora | `node {{WORKSPACE}}/board.js yolo-at <HH:MM \| AAAA-MM-DD HH:MM \| off>` (hora de Madrid; sin argumentos dice lo programado). Solo si {{ME}} lo pide |
 | Ver si esos mensajes llegaron | `node {{WORKSPACE}}/board.js relays` |
 | Escribir a {{ME}} por Telegram | `node {{WORKSPACE}}/board.js tg [--for <sesión>] [--file <ruta>] <texto>` |
 | Leer y contestar un mensaje de {{ME}} (casi nunca llega) | `node {{WORKSPACE}}/board.js message <id>`, `… answer-message <id> <respuesta>` |
