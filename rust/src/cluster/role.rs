@@ -75,6 +75,35 @@ pub fn primary_now() -> bool {
     CLUSTER.is_none() || read_state().get("role").and_then(Value::as_str) == Some("primary")
 }
 
+pub fn host_may_run() -> bool {
+    if primary_now() {
+        return true;
+    }
+    let state = read_state();
+    if !truthy(state.get("wokeStale")) {
+        return false;
+    }
+    stale_but_still_leading(&state, crate::cluster::peer::peer_get("/api/cluster", Some(5000)).as_ref())
+}
+
+pub fn stale_but_still_leading(state: &Value, peer: Option<&Value>) -> bool {
+    truthy(state.get("wokeStale")) && peer.and_then(|p| p.get("role")).and_then(Value::as_str) == Some("follower")
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    #[test]
+    fn a_stale_mark_keeps_the_sessions_only_while_the_other_machine_says_it_follows() {
+        let stale = json!({ "role": "follower", "wokeStale": true });
+        assert!(stale_but_still_leading(&stale, Some(&json!({ "role": "follower" }))));
+        assert!(!stale_but_still_leading(&stale, Some(&json!({ "role": "primary" }))));
+        assert!(!stale_but_still_leading(&stale, None));
+        assert!(!stale_but_still_leading(&json!({ "role": "follower" }), Some(&json!({ "role": "follower" }))));
+    }
+}
+
 pub fn info() -> Value {
     let primary = is_primary();
     let st = ST.lock().unwrap_or_else(|p| p.into_inner()).clone();

@@ -421,7 +421,7 @@ fn spawn(entry: &Value, notify: bool) -> bool {
     if all.get(&conversation).is_some_and(|s| s.pty.is_some()) {
         return true;
     }
-    if !crate::cluster::cluster::primary_now() {
+    if !crate::cluster::cluster::host_may_run() {
         log(&format!("no arranco {name}: este ordenador no manda"));
         return false;
     }
@@ -881,7 +881,7 @@ fn tick() {
 }
 
 fn watch_primary() {
-    if !crate::cluster::cluster::primary_now() {
+    if !crate::cluster::cluster::host_may_run() {
         let running: Vec<(String, String)> = sessions().values().filter(|s| s.pty.is_some()).map(|s| (s.conversation.clone(), s.name.clone())).collect();
         for (conversation, name) in running {
             if stop(&conversation) {
