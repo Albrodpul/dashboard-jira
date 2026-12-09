@@ -99,6 +99,8 @@ export default {
   "Aceptar las {n} propuestas": "Accept the {n} suggestions",
   "Buscar una sesión o un epic": "Search a session or an epic",
   "Buscar una sesión": "Search a session",
+  "Ninguna sesión encaja.": "No session matches.",
+  "Viendo": "Viewing",
   "Reporte de Jira": "Jira report",
   "Lee Jira y publica el reporte": "Reads Jira and publishes the report",
   "Orquestadora": "Orchestrator",
