@@ -46,11 +46,21 @@
 .term-head .term-adjust { color: var(--accent); border: 1px solid var(--accent); padding: 4px 10px; font-size: 13px; font-weight: 600; }
 .term-attach-wrap { display: flex; flex: none; }
 .term-attach { padding: 0 12px; font-size: 18px; line-height: 1; }
-.chat-select-row { display: none; }
+.chat-select-row, .chat-picker { display: none; }
 @media (max-width: 760px) {
   .chat-select-row { display: flex; gap: 8px; }
-  .chat-select { flex: 1; min-width: 0; font-size: 16px; padding: 8px 10px; }
+  .chat-picker { display: flex; }
 }
+.chat-pick { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; max-width: 420px; padding: 6px 12px 6px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.chat-pick .talk-item-text { flex: 1; min-width: 0; }
+.chat-pick .talk-item-name, .chat-pick .talk-item-state { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-pick-chev { color: var(--ink-3); font-size: 12px; }
+.chat-pick[aria-expanded="true"] { border-color: var(--accent); }
+.chat-new { align-self: stretch; }
+.chat-picker { flex-direction: column; gap: 6px; max-width: 520px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08); }
+.chat-picker .talk-find { margin-top: 0; font-size: 16px; }
+.chat-picker-items { display: flex; flex-direction: column; gap: 2px; max-height: 55vh; overflow-y: auto; overscroll-behavior: contain; }
+.chat-picker-items .talk-list-title:first-child { padding-top: 4px; }
 .term-profile.custom { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .app[data-view="talk"] .main-head { display: none; }
 .talk-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; align-items: start; }
@@ -100,8 +110,7 @@
   .talk-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .talk-list { display: none; }
   .chat-select-row { display: flex; gap: 8px; }
-  .chat-select { flex: 1; min-width: 0; max-width: 360px; }
-  .chat-select-row .talk-find { flex: 1; min-width: 0; max-width: 360px; margin-top: 0; }
+  .chat-picker { display: flex; }
   .term-profile-chip { display: inline-flex; align-items: center; min-height: 30px; padding: 0 10px; border: 1px solid var(--tw-line, var(--line)); border-radius: 999px; background: transparent; color: var(--tw-ink, var(--ink)); font: inherit; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
   .term-profile-chip::after { content: "▾"; margin-left: 5px; font-size: 10px; opacity: 0.7; }
   .term-profiles { display: none; }
@@ -124,7 +133,7 @@
 @media (min-width: 1100px) and (max-width: 1400px) {
   .talk-layout { grid-template-columns: 190px minmax(0, 1fr); gap: 18px; }
   .talk-list { display: flex; }
-  .chat-select-row { display: none; }
+  .chat-select-row, .chat-picker { display: none; }
 }
 
 .term-wrap { position: relative; }

@@ -152,23 +152,7 @@ export function renderTalk(root) {
   const kept = keptOpen();
   const list = h("nav", { class: "talk-list", "aria-label": t("Qué sesión ver") });
   const items = h("div", { class: "talk-list-items" });
-  const fill = () => {
-    items.textContent = "";
-    const groups = searchedGroups(talkGroups(fixedShown, others).filter(([, rows]) => rows.length));
-    if (!groups.length) items.appendChild(h("p", { class: "talk-list-none", text: t("Ninguna sesión encaja.") }));
-    for (const [title, rows] of groups) {
-      items.appendChild(h("div", { class: "talk-list-title", text: title }));
-      for (const [k, label, conversation] of rows) {
-        const [dot, what] = talkActivity(conversation);
-        items.appendChild(
-          h("button", { type: "button", class: "talk-item", "aria-current": k === talkTo ? "true" : "false", onclick: () => { setTalk(k); render(); } }, [
-            sessionNutria(TALK_NAMES[k] || label, dot),
-            h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name" }, [label, mixed() && (FIXED_TALK.includes(k) || kept.has(k)) ? pin() : null]), h("span", { class: "talk-item-state", text: what })]),
-          ])
-        );
-      }
-    }
-  };
+  const fill = () => fillItems(items, talkGroups(fixedShown, others).filter(([, rows]) => rows.length), kept, (k) => { setTalk(k); render(); });
   list.appendChild(items);
   fill();
   list.appendChild(h("button", { type: "button", class: "talk-new", title: t("Abre una sesión nueva en el tablero para hablar con ella"), text: t("+ Sesión nueva"), onclick: (e) => newTalkSession(e.currentTarget) }));
@@ -177,6 +161,30 @@ export function renderTalk(root) {
   root.appendChild(h("div", { class: "talk-layout" }, [list, main]));
   renderTalkMain(main, others);
 }
+
+function talkItem([k, label, conversation], kept, onPick) {
+  const [dot, what] = talkActivity(conversation);
+  return h("button", { type: "button", class: "talk-item", "aria-current": k === talkTo ? "true" : "false", onclick: () => onPick(k) }, [
+    sessionNutria(TALK_NAMES[k] || label, dot),
+    h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name" }, [label, mixed() && (FIXED_TALK.includes(k) || kept.has(k)) ? pin() : null]), h("span", { class: "talk-item-state", text: what })]),
+  ]);
+}
+
+function fillItems(items, groups, kept, onPick) {
+  items.textContent = "";
+  const found = searchedGroups(groups);
+  if (!found.length) items.appendChild(h("p", { class: "talk-list-none", text: t("Ninguna sesión encaja.") }));
+  for (const [title, rows] of found) {
+    items.appendChild(h("div", { class: "talk-list-title", text: title }));
+    for (const row of rows) items.appendChild(talkItem(row, kept, onPick));
+  }
+}
+
+let pickerOpen = false;
+const closePicker = () => {
+  pickerOpen = false;
+  talkQuery = "";
+};
 
 function searchBox(onChange) {
   const input = h("input", { type: "search", class: "find-input talk-find", placeholder: t("Buscar una sesión"), value: talkQuery, "aria-label": t("Buscar una sesión") });
@@ -192,24 +200,24 @@ function renderTalkMain(root, others) {
   const groups = talkGroups(shownFixed(), others).filter(([, rows]) => rows.length);
   const choices = groups.flatMap(([, rows]) => rows);
   if (/^[0-9a-f-]{36}$/.test(talkTo) && !choices.some(([k]) => k === talkTo)) groups.push([t("Otras"), [[talkTo, t("Sesión abierta")]]]);
-  const option = ([k, label]) => h("option", { value: k, text: label });
-  const select = h("select", { class: "chat-select", "aria-label": t("Qué sesión ver") });
-  const fillSelect = () => {
-    select.textContent = "";
-    const found = searchedGroups(groups);
-    const current = groups.flatMap(([, rows]) => rows).find(([k]) => k === talkTo);
-    if (current && !found.some(([, rows]) => rows.some(([k]) => k === talkTo))) found.unshift([t("Viendo"), [current]]);
-    for (const el of mixed() || found.some(([title]) => title === t("Dormidas")) ? found.map(([title, rows]) => h("optgroup", { label: title }, rows.map(option))) : found.flatMap(([, rows]) => rows).map(option)) select.appendChild(el);
-    select.value = talkTo;
-  };
-  fillSelect();
-  select.addEventListener("change", () => {
-    setTalk(select.value);
-    render();
-  });
+  const kept = keptOpen();
+  const current = choices.find(([k]) => k === talkTo) || [talkTo, /^[0-9a-f-]{36}$/.test(talkTo) ? talkName(talkTo) : t(TALK_NAMES[talkTo] || "Sesión"), /^[0-9a-f-]{36}$/.test(talkTo) ? talkTo : (talkSession(talkTo) || {}).conversation];
+  const [dot, what] = talkActivity(current[2]);
+  const pick = h("button", { type: "button", class: "chat-pick", "aria-expanded": String(pickerOpen), "aria-label": t("Qué sesión ver"), onclick: () => { if (pickerOpen) closePicker(); else pickerOpen = true; render(); } }, [
+    sessionNutria(TALK_NAMES[current[0]] || current[1], dot),
+    h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name", text: current[1] }), h("span", { class: "talk-item-state", text: what })]),
+    h("span", { class: "chat-pick-chev", "aria-hidden": "true", text: pickerOpen ? "▴" : "▾" }),
+  ]);
   const newButton = h("button", { type: "button", class: "btn chat-new", text: t("+ Nueva"), onclick: (e) => newTalkSession(e.currentTarget) });
-  root.appendChild(h("div", { class: "chat-select-row" }, [select, newButton]));
-  root.appendChild(h("div", { class: "chat-select-row chat-find-row" }, [searchBox(fillSelect)]));
+  root.appendChild(h("div", { class: "chat-select-row" }, [pick, newButton]));
+  if (pickerOpen) {
+    const items = h("div", { class: "chat-picker-items" });
+    const fill = () => fillItems(items, groups, kept, (k) => { closePicker(); setTalk(k); render(); });
+    const find = searchBox(fill);
+    find.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePicker(); render(); } });
+    fill();
+    root.appendChild(h("div", { class: "chat-picker" }, [find, items]));
+  }
   const other = others.find((o) => o.conversation === talkTo) || (/^[0-9a-f-]{36}$/.test(talkTo) ? { conversation: talkTo, name: t("Sesión nueva") } : null);
   const awake = other && ((state.sessions && state.sessions.list) || []).some((x) => x.conversation === other.conversation);
   const sleeping = other && !awake && !justCreated.has(other.conversation) && (!others.includes(other) || shownFixed() === SHARED_TALK);
