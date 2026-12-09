@@ -169,10 +169,10 @@ export function renderTalk(root) {
       }
     }
   };
-  list.appendChild(searchBox(fill));
   list.appendChild(items);
   fill();
   list.appendChild(h("button", { type: "button", class: "talk-new", title: t("Abre una sesión nueva en el tablero para hablar con ella"), text: t("+ Sesión nueva"), onclick: (e) => newTalkSession(e.currentTarget) }));
+  list.appendChild(searchBox(fill));
   const main = h("div", { class: "talk-main" });
   root.appendChild(h("div", { class: "talk-layout" }, [list, main]));
   renderTalkMain(main, others);
@@ -208,7 +208,8 @@ function renderTalkMain(root, others) {
     render();
   });
   const newButton = h("button", { type: "button", class: "btn chat-new", text: t("+ Nueva"), onclick: (e) => newTalkSession(e.currentTarget) });
-  root.appendChild(h("div", { class: "chat-select-row" }, [searchBox(fillSelect), select, newButton]));
+  root.appendChild(h("div", { class: "chat-select-row" }, [select, newButton]));
+  root.appendChild(h("div", { class: "chat-select-row chat-find-row" }, [searchBox(fillSelect)]));
   const other = others.find((o) => o.conversation === talkTo) || (/^[0-9a-f-]{36}$/.test(talkTo) ? { conversation: talkTo, name: t("Sesión nueva") } : null);
   const awake = other && ((state.sessions && state.sessions.list) || []).some((x) => x.conversation === other.conversation);
   const sleeping = other && !awake && !justCreated.has(other.conversation) && (!others.includes(other) || shownFixed() === SHARED_TALK);
