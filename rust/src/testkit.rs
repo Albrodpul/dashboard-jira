@@ -14,7 +14,7 @@ pub fn default_config(root: &std::path::Path) -> Value {
     json!({
         "company": "Test",
         "root": root.to_string_lossy(),
-        "jira": { "projects": ["WEB", "API"], "me": { "id": "me", "name": "Tester Person" }, "reviewer": { "id": "rev", "name": "Reviewer", "mentions": ["@Reviewer"] }, "transitions": {} },
+        "jira": { "projects": ["WEB", "API"], "me": { "id": "me", "name": "Tester Person" }, "reviewer": { "id": "rev", "name": "Reviewer", "mentions": ["@Reviewer"] }, "transitions": { "review": "51" } },
         "statuses": { "review": "IN REVIEW", "returned": ["To Do"], "inProgress": ["In Progress"], "closed": ["Done"], "rejectLabel": "rejected" },
         "followUp": [],
         "devServers": [{ "id": "web", "name": "Web", "port": 39999, "url": "http://localhost:39999", "command": "true" }]

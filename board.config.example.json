@@ -27,7 +27,8 @@
         "transitions": {
           "start": "<transition id to In progress>",
           "todo": "<id to To do>",
-          "block": "<id to Blocked>"
+          "block": "<id to Blocked>",
+          "review": "<id to In review; optional: lets the deploying session move what it deployed there>"
         },
         "defaultIssueType": "Story"
       },

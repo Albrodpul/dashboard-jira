@@ -317,3 +317,7 @@ Not to be offered again without a new reason:
 The owner asked, over Telegram, to have YOLO switched on at a given hour. `config.yoloStartAt` (ISO, set with `board.js yolo-at` by the orchestrator or the board session, or `POST /api/config {"yoloStartAt"}`) is checked by the YOLO tick on the primary; when due it turns YOLO on, clears itself and tells the owner on Telegram. Turning YOLO on by hand clears it too. An hour without a day means the next time that hour comes, in Madrid time.
 
 `send` resolved «Tablero» by partial match to an area called «Tablero prueba». The board session is a role, not an area, so `send tablero|board` now goes to the board role before any area matching.
+
+## The deploying session moves what it deployed to review on its own (2026-12-09)
+
+The owner ordered that, once a deployment he asked for is done, its tasks go to review in Jira. Every one of those transitions raised a permission card, a dozen in a row per deployment. With `transitions.review` set in the config, a move to that transition (MCP `transitionJiraIssue` with that id, or `jira-write.js review`) passes for a session that has a deployment order from the last hours, exactly like its git commits and pushes. Any other Jira write, and the same move from any other session, still asks.

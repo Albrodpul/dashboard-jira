@@ -519,6 +519,9 @@ fn classify_segment(segment: &str, cwd: Option<&str>) -> Verdict {
         if JIRA_WRITE_FREE.contains(&action.as_str()) || loop_of_free_actions(&rest, &whole) {
             return Verdict::allow();
         }
+        if action == "review" {
+            return deployed_to_review("jira-write".into(), format!("pasar{target} a revisión en Jira"));
+        }
         let label = if COMMENT_OR_MENTION.is_match(&action) {
             format!("comentar en{target} en Jira")
         } else if action == "create" {
@@ -660,6 +663,21 @@ fn starts_or_claims(op: &str, input: &Value) -> bool {
     false
 }
 
+fn to_review(op: &str, input: &Value) -> bool {
+    if !op.starts_with("transition") {
+        return false;
+    }
+    let project = crate::core::config::main_project();
+    let Some(review) = project.jira.as_ref().and_then(|j| j.transitions.get("review")).filter(|s| truthy(Some(s))) else { return false };
+    let transition = input.get("transition");
+    let id = or_str(transition.and_then(|t| t.get("id")).filter(|x| truthy(Some(x))).or(input.get("transitionId")));
+    !id.is_empty() && id == js_string(Some(review))
+}
+
+fn deployed_to_review(key: String, label: String) -> Verdict {
+    Verdict { kind: "protected", key: Some(key), git: Some("review"), label: Some(label) }
+}
+
 fn atlassian_write(tool: &str, input: &Value) -> Verdict {
     let op = MCP_PREFIX.replacen(tool, 1, "").to_string();
     if starts_or_claims(&op, input) {
@@ -667,6 +685,9 @@ fn atlassian_write(tool: &str, input: &Value) -> Verdict {
     }
     let key = input.get("issueIdOrKey").filter(|x| truthy(Some(x))).or(input.get("issueKey")).filter(|x| truthy(Some(x))).map(|x| js_string(Some(x))).unwrap_or_default();
     let on = if key.is_empty() { String::new() } else { format!(" {key}") };
+    if to_review(&op, input) {
+        return deployed_to_review(format!("atlassian {op}"), format!("pasar{on} a revisión en Jira"));
+    }
     let label = if COMMENT_OP.is_match(&op) {
         format!("comentar en{on} en Jira")
     } else if op.starts_with("transition") {
@@ -1271,6 +1292,23 @@ mod tests {
 
     fn permission(id: &str) -> Value {
         load()["permissions"].as_array().unwrap().iter().find(|x| x["id"] == id).cloned().unwrap()
+    }
+
+    #[test]
+    fn the_deploying_session_moves_its_tasks_to_review_without_asking_and_nothing_else() {
+        let _g = crate::testkit::fresh();
+        let conversation = "11111111-2222-4333-8444-555555555556";
+        write_routes(json!({ "areas": { "deploy": { "title": "Deploy", "conversation": conversation } } }));
+        let ask = |tool: &str, tool_input: Value| check(&json!({ "session_id": conversation, "tool_name": tool, "tool_input": tool_input, "cwd": root() }))["decision"].clone();
+        let review = json!({ "cloudId": "x", "issueIdOrKey": "WEB-9", "transitionId": "51" });
+        assert_eq!(ask("mcp__jira__transitionJiraIssue", review.clone()), "wait");
+        mutate(|d| {
+            d.insert("deployments".into(), json!([{ "id": "dep-1", "area": "deploy", "status": "sent", "at": now(), "sentAt": now() }]));
+        });
+        assert_eq!(ask("mcp__jira__transitionJiraIssue", review), "allow");
+        assert_eq!(ask("Bash", json!({ "command": "node scripts/jira-write.js review WEB-9" })), "allow");
+        assert_eq!(ask("mcp__jira__transitionJiraIssue", json!({ "cloudId": "x", "issueIdOrKey": "WEB-9", "transitionId": "31" })), "wait");
+        assert_eq!(ask("Bash", json!({ "command": "node scripts/jira-write.js comment WEB-9 hola" })), "wait");
     }
 
     #[test]
