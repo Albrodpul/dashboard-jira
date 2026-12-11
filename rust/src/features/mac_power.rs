@@ -188,7 +188,7 @@ pub fn tick() {
     let clock = crate::core::hours::clock();
     let s = schedule();
     let (wake, sleep) = (field(&s, "wake"), field(&s, "sleep"));
-    let weekly_off = s["weeklyOff"].as_bool().unwrap_or(true);
+    let weekly_off = s["weeklyOff"].as_bool().unwrap_or(true) && stay_awake_until().is_none();
     let mut st = read_state();
     let today = madrid_now().day;
     let key = format!("{wake}-{sleep}-{}", if weekly_off { "off" } else { "on" });

@@ -97,6 +97,7 @@ The owner uses a PC (Windows) and a Mac at the same time, on the same network, a
 - Both boards see each other through Tailscale (`tailscale serve` on each; names in `data/board-hosts.txt`). On the same Wi-Fi the connection is direct; right after one wakes up it goes through a relay and is slow.
 - A conversation resumed on the other machine still shows paths from the first one (Windows drive paths on the Mac).
 - **One-off "stay awake until"** (`POST /api/mac-power/stay-awake {"until": ISO}`, stored as `config.stayAwakeUntil`): for a night the Mac must not sleep, it counts as after-hours for power only (no 21:00 sleep, `disablesleep` on, open-ended `caffeinate`) without turning on after-hours mode, which would also start dev servers and stays on until midnight only. It ends by itself at the given time, so a one-off exception never becomes the new schedule.
+- **"Stay awake until" also drops the Friday shutdown.** The weekly shutdown is a `pmset repeat` that macOS runs on its own, so keeping the Mac awake did not stop it; the owner asked for a whole weekend on (2026-12-11). While a stay-awake is set the repeat is written without the shutdown, and it comes back on its own when the stay-awake ends.
 
 ## Shared context through git
 
