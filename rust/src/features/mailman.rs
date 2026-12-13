@@ -1275,7 +1275,7 @@ pub fn tick() {
             let mut running = RUNNING.lock().unwrap_or_else(|p| p.into_inner());
             if running.contains(&k) {
                 if text(&job, "kind") == "role" {
-                    ROLE_QUEUE.lock().unwrap_or_else(|p| p.into_inner()).push(job);
+                    queue_role(job);
                 }
                 continue;
             }
@@ -1301,8 +1301,15 @@ pub fn kick() {
 }
 
 pub fn notify_role(role: &str, text: &str) {
-    ROLE_QUEUE.lock().unwrap_or_else(|p| p.into_inner()).push(json!({ "kind": "role", "role": role, "ids": [format!("role-{role}")], "text": text }));
+    queue_role(json!({ "kind": "role", "role": role, "ids": [format!("role-{role}")], "text": text }));
     kick();
+}
+
+fn queue_role(job: Value) {
+    let mut queue = ROLE_QUEUE.lock().unwrap_or_else(|p| p.into_inner());
+    if !queue.iter().any(|q| q.get("role") == job.get("role") && q.get("text") == job.get("text")) {
+        queue.push(job);
+    }
 }
 
 pub fn retry(input: &Value) -> bool {
@@ -1412,6 +1419,14 @@ pub mod test_hooks {
 
     pub fn run_job(job: &Value) {
         super::run_job(job)
+    }
+
+    pub fn queue_role(job: Value) {
+        super::queue_role(job)
+    }
+
+    pub fn queued_roles() -> usize {
+        ROLE_QUEUE.lock().unwrap_or_else(|p| p.into_inner()).len()
     }
 
     pub fn items_of(d: &Doc, job: &Value) -> Vec<Value> {
