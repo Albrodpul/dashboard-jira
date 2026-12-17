@@ -35,6 +35,7 @@ pub fn report(input: &Value) -> bool {
         "conversation": conversation,
         "name": slice_units(&str_or(input.get("name"), "Una sesión"), 80),
         "text": slice_units(&str_or(input.get("text"), ""), 1200),
+        "kind": if str_or(input.get("kind"), "") == "question" { "question" } else { "start" },
         "at": crate::core::time::now(),
     });
     stuck.insert(conversation, entry);

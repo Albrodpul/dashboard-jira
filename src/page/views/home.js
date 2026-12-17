@@ -122,8 +122,8 @@ export function stuckBanners() {
   return (state.stuckDialogs || []).map((x) =>
     h("div", { class: "token-banner high stuck-banner" }, [
       h("div", {}, [
-        h("strong", { text: tr("«{name}» está parada en una pregunta al arrancar", { name: x.name }) }),
-        h("span", { text: tr("El tablero no sabe contestarla sola. Ábrela, elige la opción y sigue.") }),
+        h("strong", { text: x.kind === "question" ? tr("«{name}» te está preguntando algo", { name: x.name }) : tr("«{name}» está parada en una pregunta al arrancar", { name: x.name }) }),
+        h("span", { text: x.kind === "question" ? tr("Ábrela en directo y elige la opción.") : tr("El tablero no sabe contestarla sola. Ábrela, elige la opción y sigue.") }),
         x.text ? h("pre", { class: "stuck-text", text: x.text }) : null,
       ]),
       h("button", { class: "btn primary", type: "button", text: tr("Ver en directo"), onclick: () => import("../components/terminal.js").then((m) => m.openTerminal(x.conversation, x.name)) }),

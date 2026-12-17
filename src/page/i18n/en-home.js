@@ -21,6 +21,8 @@ export default {
   "Despliegue": "Deploys",
   "Errores sentry": "Sentry errors",
   "«{name}» está parada en una pregunta al arrancar": "“{name}” is stuck on a startup question",
+  "«{name}» te está preguntando algo": "“{name}” is asking you something",
+  "Ábrela en directo y elige la opción.": "Open it live and pick the option.",
   "El tablero no sabe contestarla sola. Ábrela, elige la opción y sigue.": "The board can't answer it on its own. Open it, pick the option and carry on.",
   "Ver en directo": "Watch live",
   "{detail} Visto a las {time}.": "{detail} Seen at {time}.",

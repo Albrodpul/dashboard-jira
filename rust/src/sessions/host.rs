@@ -83,6 +83,8 @@ static ANSWERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)esc to inte
 static PROMPT_ON_SCREEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Do\s+you\s+want\s+to\s[^?]{1,160}\?").unwrap());
 static FIRST_OPTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[❯>›]?\s*1\.\s*Yes\b").unwrap());
 static FOOTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Esc ?to ?cancel").unwrap());
+static SELECT_FOOTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Enter ?to ?select").unwrap());
+static ANY_FIRST_OPTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[❯>›]?\s*1\.\s+\S").unwrap());
 static RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[─━╌▔▁ ]*[─━╌▔▁][─━╌▔▁ ]*$").unwrap());
 static ORPHAN_WATCHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bwatch\s+(reports|dispatches|board)\b").unwrap());
 static CSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").unwrap());
@@ -179,6 +181,7 @@ pub struct Session {
     pub generation: u64,
     pub prompt_key: Option<String>,
     pub prompt_due: Option<Instant>,
+    pub asking: Option<String>,
     pub stuck: Option<Value>,
     pub stuck_since: i64,
     pub stuck_due: Option<Instant>,
@@ -208,6 +211,7 @@ impl Session {
             generation: 0,
             prompt_key: None,
             prompt_due: None,
+            asking: None,
             stuck: None,
             stuck_since: 0,
             stuck_due: None,
@@ -1065,7 +1069,44 @@ pub fn prompt_on_screen(lines: &[String]) -> Option<NativePrompt> {
     Some(NativePrompt { question: SPACES.replace_all(last.as_str(), " ").to_string(), text })
 }
 
+pub fn question_on_screen(lines: &[String]) -> Option<String> {
+    let rows: Vec<String> = lines.iter().map(|l| BOX_SIDES.replace_all(l, " ").trim().to_string()).collect();
+    let footer = rows.iter().rposition(|r| SELECT_FOOTER.is_match(r) && FOOTER.is_match(r))?;
+    let option = (footer.saturating_sub(30)..footer).rev().find(|&i| ANY_FIRST_OPTION.is_match(&rows[i]))?;
+    let mut start = option.saturating_sub(40);
+    for i in (start..option).rev() {
+        if RULE.is_match(&rows[i]) {
+            start = i + 1;
+            break;
+        }
+    }
+    let text = rows[start..=footer].iter().filter(|r| !r.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+    Some(text)
+}
+
+fn check_question(s: &mut Session) {
+    let found = s.term.as_ref().and_then(|t| question_on_screen(&screen_lines(t)));
+    match found {
+        Some(text) => {
+            if s.asking.as_deref() == Some(text.as_str()) {
+                return;
+            }
+            if s.asking.is_none() {
+                log(&format!("question in {}", s.name));
+            }
+            post_board("/api/host/stuck", json!({ "conversation": s.conversation, "name": s.name, "text": last_chars(&text, 1200), "kind": "question" }));
+            s.asking = Some(text);
+        }
+        None if s.asking.is_some() => {
+            s.asking = None;
+            post_board("/api/host/stuck", json!({ "conversation": s.conversation, "cleared": true }));
+        }
+        None => {}
+    }
+}
+
 fn check_prompt(s: &mut Session) {
+    check_question(s);
     if late_dialog(s) {
         return;
     }
@@ -1456,6 +1497,29 @@ mod tests {
         let mut s = Term::new(100, 40);
         s.feed(&format!("{FULLSCREEN}{}{}", rows(1, &strs(&["⏺ El cuadro decía «Do you want to proceed?» con:", "  1. Yes", "  2. No"])), input_box(36)));
         assert_eq!(s.prompt(), None);
+    }
+
+    #[test]
+    fn a_question_with_options_asked_mid_session_is_found_on_screen_and_a_permission_prompt_is_not() {
+        let asked = strs(&[
+            "⏺ Agent \"Back\" is waiting on its own background work",
+            "",
+            "────────────────────────────────────────",
+            "  Ask · Datos prod",
+            "  │ Se hace por tinker en una sola transacción. ¿Lo ejecuto?",
+            "  ❯ 1. Beta y luego prod",
+            "       Primero beta.",
+            "    2. No tocar nada",
+            "    3. Type something else",
+            "",
+            "  ↑/↓ to navigate · enter to select · esc to cancel",
+        ]);
+        let text = question_on_screen(&asked).unwrap();
+        assert!(text.starts_with("Ask · Datos prod"));
+        assert!(text.contains("¿Lo ejecuto?") && text.contains("2. No tocar nada"));
+        let permission = strs(&["Bash command", "  rm -rf pruebas", "Do you want to proceed?", "❯ 1. Yes", "  2. No", "Esc to cancel · Tab to amend"]);
+        assert_eq!(question_on_screen(&permission), None);
+        assert_eq!(question_on_screen(&strs(&["⏺ Hecho.", "", "❯ "])), None);
     }
 
     #[test]

@@ -459,7 +459,8 @@ fn host_prompt(input: &Value) -> Res {
 fn host_stuck(input: &Value) -> Res {
     let input = or_empty(input);
     if crate::features::stuck::report(&input) {
-        push_later("permission", format!("{} está parada en una pregunta al arrancar: ábrela para contestarla.", session_name(&input)));
+        let when = if js_string(input.get("kind")) == "question" { "" } else { " al arrancar" };
+        push_later("permission", format!("{} está parada en una pregunta{when}: ábrela para contestarla.", session_name(&input)));
     }
     ok()
 }
