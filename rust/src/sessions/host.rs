@@ -339,7 +339,7 @@ pub fn read_config() -> Vec<Value> {
     }
 }
 
-fn write_config(list: &[Value]) {
+pub fn write_config(list: &[Value]) {
     let _ = std::fs::write(&*CONFIG_FILE, json::stringify_pretty(&Value::Array(list.to_vec()), 1));
 }
 

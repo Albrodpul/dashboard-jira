@@ -339,14 +339,51 @@ fn start_body(conversation: &str, name: Option<&Value>) -> Value {
     body
 }
 
+pub fn set_gemini_model(conversation: &str, family: Option<&str>, effort: Option<&str>) -> Result<Value, String> {
+    use crate::agents::antigravity;
+    let current = crate::agents::index::recorded(conversation).and_then(|r| r.get("model").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| antigravity::DEFAULT_MODEL.to_string());
+    let parts: Vec<&str> = current.rsplitn(2, '-').collect();
+    let (cur_family, cur_effort) = match parts.as_slice() {
+        [e, rest] => (rest.trim_start_matches("gemini-4-").to_string(), e.to_string()),
+        _ => ("neon".to_string(), "medium".to_string()),
+    };
+    let model = format!("gemini-4-{}-{}", family.unwrap_or(&cur_family), effort.unwrap_or(&cur_effort));
+    if !antigravity::is_model(&model) {
+        return Err(format!("modelo de Gemini no válido: {model}"));
+    }
+    crate::sessions::registry::change_routes(|r| {
+        if let Some(areas) = r.get_mut("areas").and_then(Value::as_object_mut) {
+            for a in areas.values_mut() {
+                if a.get("conversation").and_then(Value::as_str) == Some(conversation)
+                    && let Some(o) = a.as_object_mut()
+                {
+                    o.insert("agent".into(), json!(antigravity::ID));
+                    o.insert("model".into(), json!(model));
+                }
+            }
+        }
+    });
+    let mut list = host::read_config();
+    if let Some(o) = list.iter_mut().find(|x| x.get("conversation").and_then(Value::as_str) == Some(conversation)).and_then(Value::as_object_mut) {
+        o.insert("agent".into(), json!(antigravity::ID));
+        o.insert("model".into(), json!(model));
+        host::write_config(&list);
+    }
+    Ok(json!({ "model": model, "agent": antigravity::ID }))
+}
+
 fn session_profile(input: &Value) -> Res {
     let Some(conversation) = valid_conversation(input) else { return error_res(400, "conversación no válida") };
-    if crate::agents::index::is_antigravity(&conversation) {
-        return error_res(400, "una sesión de Gemini no cambia de modelo: se elige al crearla");
-    }
-    let profile = match crate::sessions::profiles::set_override(&conversation, opt_str(input, "model"), opt_str(input, "effort")) {
-        Ok(p) => p,
-        Err(e) => return error_res(400, &e),
+    let profile = if crate::agents::index::is_antigravity(&conversation) {
+        match set_gemini_model(&conversation, opt_str(input, "model"), opt_str(input, "effort")) {
+            Ok(p) => p,
+            Err(e) => return error_res(400, &e),
+        }
+    } else {
+        match crate::sessions::profiles::set_override(&conversation, opt_str(input, "model"), opt_str(input, "effort")) {
+            Ok(p) => p,
+            Err(e) => return error_res(400, &e),
+        }
     };
     let run = || -> Result<Value, String> {
         let list = host::host_request("GET", "/sessions", None).unwrap_or(json!([]));
@@ -674,12 +711,16 @@ mod tests {
     }
 
     #[test]
-    fn a_gemini_session_cannot_switch_to_a_claude_model() {
+    fn a_gemini_session_changes_gemini_model_or_effort_but_never_to_claude() {
         let _g = crate::testkit::fresh();
         let gem = "11111111-2222-4333-8444-000000000401";
         crate::sessions::registry::change_routes(|r| r["areas"]["gem"] = json!({ "title": "Gem", "conversation": gem, "agent": "antigravity", "model": "gemini-4-neon-medium" }));
         let r = session_profile(&json!({ "conversation": gem, "model": "opus" }));
-        assert_eq!(r.body_text(), r#"{"error":"una sesión de Gemini no cambia de modelo: se elige al crearla"}"#);
+        assert_eq!(r.body_text(), r#"{"error":"modelo de Gemini no válido: gemini-4-opus-medium"}"#);
+        assert_eq!(set_gemini_model(gem, None, Some("high")).unwrap()["model"], "gemini-4-neon-high");
+        assert_eq!(set_gemini_model(gem, Some("carbon"), None).unwrap()["model"], "gemini-4-carbon-high");
+        assert!(set_gemini_model(gem, Some("carbon"), Some("xhigh")).is_err());
+        assert_eq!(crate::sessions::registry::load_routes()["areas"]["gem"]["model"], "gemini-4-carbon-high");
         assert_eq!(load().get("sessionOverrides"), None);
     }
 

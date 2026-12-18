@@ -1,6 +1,6 @@
 import { h, toast, state, requestOrFail } from "../lib/base.js";
 import { t } from "../lib/i18n.js";
-import { geminiLabel, geminiOf } from "./new-session.js";
+import { GEMINI_FAMILIES, geminiLabel, geminiOf } from "./new-session.js";
 
 const KEYS = [
   ["Esc", "\x1b", t("Interrumpe lo que esté haciendo (como Escape en VS Code)")],
@@ -42,13 +42,80 @@ function loadXterm() {
 const MODEL_NAMES = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 const EFFORT_NAMES = { low: t("bajo"), medium: t("medio"), high: t("alto"), xhigh: t("muy alto"), max: t("máximo") };
 
-function agentMark(conversation) {
-  const gemini = geminiOf(conversation);
-  return gemini ? h("span", { class: "term-agent", title: t("Sesión de Gemini (Antigravity CLI). El modelo se elige al crearla."), text: geminiLabel(gemini.model) }) : null;
+function popover(chip, box) {
+  const wrap = h("span", { class: "term-profile-wrap" }, [chip, box]);
+  const close = () => {
+    box.classList.remove("open");
+    chip.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", escape, true);
+  };
+  const outside = (e) => {
+    if (!wrap.contains(e.target)) close();
+  };
+  const escape = (e) => {
+    if (e.key === "Escape") close();
+  };
+  chip.addEventListener("click", () => {
+    if (box.classList.contains("open")) return close();
+    box.classList.add("open");
+    chip.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape, true);
+  });
+  return wrap;
+}
+
+function geminiControls(conversation, name, model) {
+  const parse = (m) => {
+    const x = /^gemini-\d+-([a-z]+)-([a-z]+)$/.exec(String(m || ""));
+    return x ? { family: x[1], effort: x[2] } : { family: "neon", effort: "medium" };
+  };
+  let current = parse(model);
+  const familyOf = (id) => GEMINI_FAMILIES.find((f) => f.id === id) || GEMINI_FAMILIES[0];
+  const family = h("select", { class: "term-profile", "aria-label": t("Modelo de {name}", { name }) }, GEMINI_FAMILIES.map((f) => h("option", { value: f.id, text: `${t("Modelo")}: Gemini ${f.label}` })));
+  const effort = h("select", { class: "term-profile", "aria-label": t("Esfuerzo de {name}", { name }) });
+  const fill = (f, keep) => {
+    const list = familyOf(f).efforts;
+    effort.replaceChildren(...list.map((e) => h("option", { value: e, text: `${t("Esfuerzo")}: ${EFFORT_NAMES[e]}` })));
+    effort.value = list.includes(keep) ? keep : list.includes("medium") ? "medium" : list[0];
+  };
+  const chip = h("button", { type: "button", class: "term-profile-chip", "aria-expanded": "false", title: t("Modelo y esfuerzo de esta sesión de Gemini") });
+  const paint = () => {
+    family.value = current.family;
+    fill(current.family, current.effort);
+    const [label, level] = geminiLabel(`gemini-4-${current.family}-${current.effort}`).split(" · ");
+    chip.replaceChildren(h("span", { text: label }), h("span", { class: "chip-effort", text: `\u00a0· ${level || ""}` }));
+  };
+  paint();
+  const apply = () => {
+    const next = { family: family.value, effort: effort.value };
+    if (next.family === current.family && next.effort === current.effort) return;
+    if (!window.confirm(t("Para aplicarlo se reinicia «{name}». La conversación sigue igual, pero si está trabajando ahora mismo se corta. ¿Seguimos?", { name }))) return paint();
+    family.disabled = effort.disabled = true;
+    requestOrFail("/api/session-profile", { conversation, name, model: next.family, effort: next.effort })
+      .then((d) => {
+        current = parse(d.profile && d.profile.model);
+        paint();
+        toast(t(d.restarted ? "«{name}» ahora con {model}. Reiniciada." : "«{name}» ahora con {model}; se aplica al abrirla.", { name, model: geminiLabel(d.profile.model) }));
+      })
+      .catch((e) => {
+        paint();
+        toast(t("No se pudo cambiar: {error}", { error: e.message }));
+      })
+      .finally(() => (family.disabled = effort.disabled = false));
+  };
+  family.addEventListener("change", () => {
+    fill(family.value, effort.value);
+    apply();
+  });
+  effort.addEventListener("change", apply);
+  return popover(chip, h("span", { class: "term-profiles" }, [family, effort]));
 }
 
 function profileControls(conversation, name) {
-  if (geminiOf(conversation)) return agentMark(conversation);
+  const gemini = geminiOf(conversation);
+  if (gemini) return geminiControls(conversation, name, gemini.model);
   const p = (state.convProfiles || {})[conversation];
   if (!p) return null;
   const current = { model: p.custom && p.model !== p.defaults.model ? p.model : "", effort: p.custom && p.effort !== p.defaults.effort ? p.effort : "" };
@@ -93,28 +160,7 @@ function profileControls(conversation, name) {
   };
   paint();
   repaint = paint;
-  const box = h("span", { class: "term-profiles" }, [model, effort]);
-  const wrap = h("span", { class: "term-profile-wrap" }, [chip, box]);
-  const close = () => {
-    box.classList.remove("open");
-    chip.setAttribute("aria-expanded", "false");
-    document.removeEventListener("pointerdown", outside, true);
-    document.removeEventListener("keydown", escape, true);
-  };
-  const outside = (e) => {
-    if (!wrap.contains(e.target)) close();
-  };
-  const escape = (e) => {
-    if (e.key === "Escape") close();
-  };
-  chip.addEventListener("click", () => {
-    if (box.classList.contains("open")) return close();
-    box.classList.add("open");
-    chip.setAttribute("aria-expanded", "true");
-    document.addEventListener("pointerdown", outside, true);
-    document.addEventListener("keydown", escape, true);
-  });
-  return wrap;
+  return popover(chip, h("span", { class: "term-profiles" }, [model, effort]));
 }
 
 const ACTIVITY = { busy: ["busy", t("Trabajando")], idle: ["on", t("Esperando")] };

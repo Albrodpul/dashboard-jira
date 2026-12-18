@@ -4,6 +4,11 @@ import { t } from "../lib/i18n.js";
 const GEMINI = "antigravity";
 const EFFORTS = { low: t("bajo"), medium: t("medio"), high: t("alto"), xhigh: t("muy alto"), max: t("máximo") };
 const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+export const GEMINI_FAMILIES = [
+  { id: "neon", label: "Neon", efforts: ["low", "medium", "high", "xhigh"] },
+  { id: "carbon", label: "Carbon", efforts: ["low", "medium", "high"] },
+  { id: "hydrogen", label: "Hydrogen", efforts: ["low", "medium", "high", "xhigh"] },
+];
 const MODELS = [
   { group: "Claude", id: "fable", label: "Fable", efforts: CLAUDE_EFFORTS },
   { group: "Claude", id: "opus", label: "Opus", efforts: CLAUDE_EFFORTS },
@@ -71,7 +76,7 @@ export function askNewSession(question, suggested = "") {
       h("strong", { text: question }),
       name,
       h("div", { class: "ns-row" }, [h("label", { class: "ns-field" }, [h("span", { class: "meta", text: t("Modelo") }), model]), h("label", { class: "ns-field" }, [h("span", { class: "meta", text: t("Esfuerzo") }), effort])]),
-      h("p", { class: "meta ns-note", text: t("Gemini va con Antigravity CLI en este ordenador; su modelo no se cambia después. En Claude, modelo y esfuerzo se pueden cambiar luego desde el chat.") }),
+      h("p", { class: "meta ns-note", text: t("Gemini va con Antigravity CLI en este ordenador. Modelo y esfuerzo se pueden cambiar luego desde el chat, sin pasar de Claude a Gemini ni al revés.") }),
       h("div", { class: "actions" }, [cancel, create]),
     ]);
     const dialog = h("dialog", { class: "ns-dialog" }, [form]);
