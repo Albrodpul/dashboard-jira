@@ -200,7 +200,9 @@ function createPanel(conversation, name, onClose) {
     s.innerHTML = `<path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
     return s;
   };
-  const scrollBtn = (label, title, d, seq) => h("button", { type: "button", title, "aria-label": label, onpointerdown: (e) => e.preventDefault(), onclick: () => panel.send(seq) }, [icon(d)]);
+  const GEMINI_SCROLL = { "\x1b[1;5H": "\x1b[5~".repeat(60), "\x1b[1;5F": "\x1b[6~".repeat(60) };
+  const scrollBy = (seq) => panel.send((geminiOf(conversation) && GEMINI_SCROLL[seq]) || seq);
+  const scrollBtn = (label, title, d, seq) => h("button", { type: "button", title, "aria-label": label, onpointerdown: (e) => e.preventDefault(), onclick: () => scrollBy(seq) }, [icon(d)]);
   const scrollBtns = h("div", { class: "term-scroll", role: "group", "aria-label": t("Desplazar") }, [
     scrollBtn(t("Ir al principio"), t("Ir al principio de la conversación (Ctrl+Inicio)"), "M6 7h12M6 17l6-6 6 6", "\x1b[1;5H"),
     scrollBtn(t("Subir"), t("Subir (Re Pág)"), "M6 15l6-6 6 6", "\x1b[5~"),

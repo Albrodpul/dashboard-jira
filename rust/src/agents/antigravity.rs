@@ -49,9 +49,11 @@ pub fn cli() -> String {
     binary().unwrap_or_else(|| format!("agy{}", crate::core::platform::EXE))
 }
 
+const FULL_SCREEN: &str = r#"{"altScreenMode":"always"}"#;
+
 pub fn hosted_args(options: &Value) -> Vec<String> {
     let model = Some(text(options, "model")).filter(|m| is_model(m)).unwrap_or_else(|| DEFAULT_MODEL.to_string());
-    let mut out = vec!["--conversation".to_string(), text(options, "conversation"), "--model".into(), model, "--mode".into(), MODE.into()];
+    let mut out = vec!["--conversation".to_string(), text(options, "conversation"), "--model".into(), model, "--mode".into(), MODE.into(), "--settings".into(), FULL_SCREEN.into()];
     if options.get("trustAll").and_then(Value::as_bool) == Some(true) {
         out.push("--dangerously-skip-permissions".into());
     }
@@ -211,9 +213,9 @@ mod tests {
     #[test]
     fn the_antigravity_adapter_resumes_by_conversation_with_its_model_and_accepts_edits() {
         let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-carbon-medium", "fresh": true, "profile": ["--model", "opus"] })), v(&["--conversation", "c1", "--model", "gemini-4-carbon-medium", "--mode", "accept-edits"]));
-        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "opus" })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits"]));
-        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-neon-medium", "trustAll": true })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits", "--dangerously-skip-permissions"]));
+        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-carbon-medium", "fresh": true, "profile": ["--model", "opus"] })), v(&["--conversation", "c1", "--model", "gemini-4-carbon-medium", "--mode", "accept-edits", "--settings", FULL_SCREEN]));
+        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "opus" })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits", "--settings", FULL_SCREEN]));
+        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-neon-medium", "trustAll": true })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits", "--settings", FULL_SCREEN, "--dangerously-skip-permissions"]));
         assert_eq!(create_args(&json!({ "prompt": "p", "model": "gemini-4-neon-medium" })), v(&["-p", "p", "--output-format", "json", "--model", "gemini-4-neon-medium"]));
         assert!(is_model("gemini-4-neon-xhigh") && !is_model("gemini-4-carbon-xhigh") && !is_model("opus"));
         assert!(is_hosted_command_line("/opt/homebrew/Caskroom/antigravity-cli/1.6.0/antigravity --conversation c1 --model m"));
