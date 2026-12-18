@@ -49,12 +49,64 @@ pub fn cli() -> String {
     binary().unwrap_or_else(|| format!("agy{}", crate::core::platform::EXE))
 }
 
+#[cfg(test)]
 const FULL_SCREEN: &str = r#"{"altScreenMode":"always"}"#;
+
+const TRUST_RULES: [(&str, &[&str], &[&str]); 8] = [
+    (
+        "aws",
+        &["aws"],
+        &["aws secretsmanager", "aws ssm get-parameter", "aws ssm get-parameters", "aws ssm start-session", "aws ssm send-command", "aws kms", "aws ecr get-login", "aws ecr get-login-password", "aws ecr get-authorization-token", "aws sts get-session-token"],
+    ),
+    ("gh", &["gh"], &["gh secret", "gh variable"]),
+    ("git commit", &["git commit"], &[]),
+    ("git push", &["git push"], &[]),
+    ("git merge", &["git merge"], &[]),
+    ("git tag", &["git tag"], &[]),
+    ("servidor cambio", &["ssh"], &[]),
+    ("servidor copia", &["scp", "rsync", "sftp"], &[]),
+];
+
+pub fn trust_permissions(trust: &Value, saved: &Value) -> Option<Value> {
+    let keys: Vec<&str> = match trust {
+        Value::Array(keys) => keys.iter().filter_map(Value::as_str).collect(),
+        Value::Bool(true) => TRUST_RULES.iter().map(|(k, _, _)| *k).collect(),
+        _ => return None,
+    };
+    let mut allow: Vec<Value> = saved.get("allow").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut ask: Vec<Value> = saved.get("ask").and_then(Value::as_array).cloned().unwrap_or_default();
+    let before = (allow.len(), ask.len());
+    for (_, allows, asks) in TRUST_RULES.iter().filter(|(k, _, _)| keys.contains(k)) {
+        allow.extend(allows.iter().map(|c| json!(format!("command({c})"))));
+        ask.extend(asks.iter().map(|c| json!(format!("command({c})"))));
+    }
+    if (allow.len(), ask.len()) == before {
+        return None;
+    }
+    let mut out = saved.as_object().cloned().unwrap_or_default();
+    out.insert("allow".into(), Value::Array(allow));
+    out.insert("ask".into(), Value::Array(ask));
+    Some(Value::Object(out))
+}
+
+fn saved_permissions() -> Value {
+    std::fs::read_to_string(home().join("settings.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v.get("permissions").cloned()).unwrap_or(Value::Null)
+}
+
+pub fn session_settings(trust: &Value, saved: &Value) -> String {
+    let mut s = json!({ "altScreenMode": "always" });
+    if let Some(p) = trust_permissions(trust, saved) {
+        s["permissions"] = p;
+    }
+    s.to_string()
+}
 
 pub fn hosted_args(options: &Value) -> Vec<String> {
     let model = Some(text(options, "model")).filter(|m| is_model(m)).unwrap_or_else(|| DEFAULT_MODEL.to_string());
-    let mut out = vec!["--conversation".to_string(), text(options, "conversation"), "--model".into(), model, "--mode".into(), MODE.into(), "--settings".into(), FULL_SCREEN.into()];
-    if options.get("trustAll").and_then(Value::as_bool) == Some(true) {
+    let trust = options.get("trust").cloned().unwrap_or(Value::Null);
+    let settings = session_settings(&trust, &if trust.is_null() { Value::Null } else { saved_permissions() });
+    let mut out = vec!["--conversation".to_string(), text(options, "conversation"), "--model".into(), model, "--mode".into(), MODE.into(), "--settings".into(), settings];
+    if trust.as_str() == Some("all") {
         out.push("--dangerously-skip-permissions".into());
     }
     out
@@ -211,11 +263,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn trust_keys_become_rules_for_the_session_on_top_of_the_saved_ones() {
+        let saved = json!({ "allow": ["command(ls)"] });
+        let p = trust_permissions(&json!(["aws"]), &saved).unwrap();
+        let allow: Vec<&str> = p["allow"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        let ask: Vec<&str> = p["ask"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert_eq!(allow, vec!["command(ls)", "command(aws)"]);
+        assert!(ask.contains(&"command(aws secretsmanager)"));
+        assert!(!allow.contains(&"command(gh)"));
+        assert!(trust_permissions(&json!(true), &Value::Null).unwrap()["allow"].as_array().unwrap().contains(&json!("command(git push)")));
+        assert_eq!(trust_permissions(&json!("all"), &saved), None);
+        assert_eq!(trust_permissions(&Value::Null, &saved), None);
+        assert_eq!(session_settings(&Value::Null, &saved), FULL_SCREEN);
+    }
+
+    #[test]
     fn the_antigravity_adapter_resumes_by_conversation_with_its_model_and_accepts_edits() {
         let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-carbon-medium", "fresh": true, "profile": ["--model", "opus"] })), v(&["--conversation", "c1", "--model", "gemini-4-carbon-medium", "--mode", "accept-edits", "--settings", FULL_SCREEN]));
         assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "opus" })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits", "--settings", FULL_SCREEN]));
-        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-neon-medium", "trustAll": true })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits", "--settings", FULL_SCREEN, "--dangerously-skip-permissions"]));
+        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-neon-medium", "trust": "all" })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits", "--settings", FULL_SCREEN, "--dangerously-skip-permissions"]));
         assert_eq!(create_args(&json!({ "prompt": "p", "model": "gemini-4-neon-medium" })), v(&["-p", "p", "--output-format", "json", "--model", "gemini-4-neon-medium"]));
         assert!(is_model("gemini-4-neon-xhigh") && !is_model("gemini-4-carbon-xhigh") && !is_model("opus"));
         assert!(is_hosted_command_line("/opt/homebrew/Caskroom/antigravity-cli/1.6.0/antigravity --conversation c1 --model m"));
