@@ -3,7 +3,7 @@
 .ns-dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 16px; width: min(92vw, 380px); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25); }
 .ns-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .ns-form { display: flex; flex-direction: column; gap: 10px; margin: 0; }
-.ns-form input, .ns-form select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 100%; box-sizing: border-box; }
+.ns-form input, .ns-form select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 100%; box-sizing: border-box; flex: none; height: auto; min-height: 36px; }
 .ns-field { display: flex; flex-direction: column; gap: 4px; }
 .ns-note { margin: 0; }
 .ns-form .actions { display: flex; justify-content: flex-end; gap: 8px; }
