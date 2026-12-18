@@ -74,6 +74,17 @@ pub static DIALOGS: LazyLock<Vec<(Regex, DialogKeys)>> = LazyLock::new(|| {
     ]
 });
 
+static GEMINI_TRUST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Do ?you ?trust ?the ?contents ?of ?this ?project").unwrap());
+static GEMINI_FOOTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)enter ?Confirm").unwrap());
+static NO_EXIT_SELECTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("(?i){POINTER} ?No, ?exit")).unwrap());
+
+pub fn gemini_dialog_keys(text: &str) -> Option<&'static str> {
+    if !GEMINI_TRUST.is_match(text) || !GEMINI_FOOTER.is_match(text) {
+        return None;
+    }
+    Some(if NO_EXIT_SELECTED.is_match(text) { "\x1b[A\r" } else { "\r" })
+}
+
 static UNANSWERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Enter ?to ?confirm|Esc ?to ?cancel").unwrap());
 static CONFIRM_FOOTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Enter ?to ?confirm|Space ?to ?select").unwrap());
 static PROMPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)Do you want to [^?\n]{1,160}\?").unwrap());
@@ -188,6 +199,7 @@ pub struct Session {
     pub last_input: i64,
     pub restart_due: Option<Instant>,
     pub started_ms: i64,
+    pub agent: &'static str,
 }
 
 impl Session {
@@ -218,6 +230,7 @@ impl Session {
             last_input: 0,
             restart_due: None,
             started_ms: 0,
+            agent: crate::agents::claude::ID,
         }
     }
 
@@ -418,6 +431,14 @@ fn entry_text(entry: &Value, key: &str) -> Option<String> {
     entry.get(key).filter(|v| truthy(Some(v))).map(|v| text(Some(v)))
 }
 
+fn agent_of_entry(entry: &Value, conversation: &str) -> (&'static dyn crate::agents::index::Agent, Option<String>) {
+    let recorded = if truthy(entry.get("agent")) { None } else { crate::agents::index::recorded(conversation) };
+    let source = recorded.as_ref().unwrap_or(entry);
+    let agent = crate::agents::index::of_entry(source);
+    let model = source.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).map(str::to_string);
+    (agent, model)
+}
+
 fn spawn(entry: &Value, notify: bool) -> bool {
     let conversation = text(entry.get("conversation"));
     let name = text(entry.get("name"));
@@ -429,6 +450,16 @@ fn spawn(entry: &Value, notify: bool) -> bool {
         log(&format!("no arranco {name}: este ordenador no manda"));
         return false;
     }
+    let (agent, model) = agent_of_entry(entry, &conversation);
+    let gemini = agent.id() == crate::agents::antigravity::ID;
+    if gemini && crate::agents::antigravity::binary().is_none() {
+        log(&format!("no arranco {name}: no encuentro agy (Antigravity CLI) en este ordenador"));
+        return false;
+    }
+    if gemini && !crate::agents::antigravity::conversation_exists(&conversation) {
+        log(&format!("no arranco {name}: su conversación de Antigravity no está en este ordenador"));
+        return false;
+    }
     if notify {
         let c = conversation.clone();
         std::thread::spawn(move || {
@@ -438,6 +469,7 @@ fn spawn(entry: &Value, notify: bool) -> bool {
     }
     let s = all.entry(conversation.clone()).or_insert_with(|| Session::new(&conversation, &name));
     s.name = name.clone();
+    s.agent = agent.id();
     s.stopping = false;
     s.started_at = Some(crate::core::time::now());
     s.started_ms = crate::core::time::now_ms();
@@ -450,8 +482,12 @@ fn spawn(entry: &Value, notify: bool) -> bool {
     }
     options.insert("name".into(), Value::String(name.clone()));
     options.insert("permissionMode".into(), Value::String(PERMISSION_MODE.into()));
-    options.insert("profile".into(), json!(crate::sessions::profiles::profile_args(&conversation)));
-    let args = agent().hosted_args(&Value::Object(options));
+    if gemini {
+        options.insert("model".into(), json!(model));
+    } else {
+        options.insert("profile".into(), json!(crate::sessions::profiles::profile_args(&conversation)));
+    }
+    let args = agent.hosted_args(&Value::Object(options));
     if truthy(entry.get("fresh")) {
         let mut list = read_config();
         if let Some(e) = list.iter_mut().find(|x| x.get("conversation").map(|c| text(Some(c))).as_deref() == Some(conversation.as_str()))
@@ -461,10 +497,10 @@ fn spawn(entry: &Value, notify: bool) -> bool {
         }
         write_config(&list);
     }
-    let cli = agent().cli();
-    let (exe, full_args) = agent().command(&args, Some(&cli));
+    let cli = agent.cli();
+    let (exe, full_args) = agent.command(&args, Some(&cli));
     let cwd = entry_text(entry, "cwd").or_else(|| conversation_root(&conversation).map(|p| p.to_string_lossy().to_string())).unwrap_or_else(|| WORKDIR.clone());
-    if agent().id() == crate::agents::claude::ID {
+    if agent.id() == crate::agents::claude::ID {
         ensure_permission_hook(std::path::Path::new(&cwd));
     }
     let system = portable_pty::native_pty_system();
@@ -479,8 +515,10 @@ fn spawn(entry: &Value, notify: bool) -> bool {
     cmd.args(&full_args);
     cmd.cwd(&cwd);
     cmd.env_clear();
-    cmd.env("MCP_TIMEOUT", "120000");
-    for (k, v) in crate::sessions::registry::clean_env() {
+    if !gemini {
+        cmd.env("MCP_TIMEOUT", "120000");
+    }
+    for (k, v) in crate::sessions::registry::clean_env_for(agent) {
         cmd.env(k, v);
     }
     cmd.env("TOWER_HOSTED", "1");
@@ -503,7 +541,11 @@ fn spawn(entry: &Value, notify: bool) -> bool {
     s.generation = generation;
     s.pty = Some(Pty { pid, writer: Arc::new(Mutex::new(writer)), master: Some(pair.master), killer: Some(killer) });
     log(&format!("start {name} {conversation} pid {}", pid.map(|p| p.to_string()).unwrap_or_else(|| "undefined".into())));
+    let started_ms = s.started_ms;
     drop(all);
+    if gemini {
+        record_process(&conversation, pid, started_ms);
+    }
     let c = conversation.clone();
     std::thread::spawn(move || read_output(reader, &c, generation));
     let c = conversation.clone();
@@ -512,6 +554,14 @@ fn spawn(entry: &Value, notify: bool) -> bool {
         on_exit(&c, generation, code);
     });
     true
+}
+
+fn record_process(conversation: &str, pid: Option<u32>, started_ms: i64) {
+    let mut list = read_config();
+    let Some(o) = list.iter_mut().find(|x| x.get("conversation").and_then(|c| c.as_str()) == Some(conversation)).and_then(|x| x.as_object_mut()) else { return };
+    o.insert("pid".into(), json!(pid));
+    o.insert("startedMs".into(), json!(started_ms));
+    write_config(&list);
 }
 
 fn read_output(mut reader: Box<dyn Read + Send>, conversation: &str, generation: u64) {
@@ -570,7 +620,17 @@ fn on_output(conversation: &str, generation: u64, data: &str) {
     }
     s.broadcast(data);
     s.prompt_due = Some(Instant::now() + Duration::from_millis(PROMPT_DEBOUNCE_MS));
-    if crate::core::time::now_ms() - s.started_ms < DIALOG_WINDOW_MS {
+    if s.agent != crate::agents::claude::ID && crate::core::time::now_ms() - s.started_ms < DIALOG_WINDOW_MS {
+        let fresh = plain(from_byte(&s.buffer, s.dialog_mark));
+        if let Some(keys) = gemini_dialog_keys(&fresh) {
+            s.dialog_mark = s.buffer.len();
+            if let Some(p) = &s.pty {
+                p.write_later(keys, 300);
+            }
+            log(&format!("dialog /trust/ in {}", s.name));
+        }
+    }
+    if s.agent == crate::agents::claude::ID && crate::core::time::now_ms() - s.started_ms < DIALOG_WINDOW_MS {
         let fresh = plain(from_byte(&s.buffer, s.dialog_mark));
         let mut answered = false;
         for (i, (re, keys)) in DIALOGS.iter().enumerate() {
@@ -728,6 +788,21 @@ fn handle_connection(mut stream: TcpStream) {
     respond(&mut stream, code, &body);
 }
 
+fn with_agent(entry: &mut Value, input: &Value) {
+    let conversation = text(entry.get("conversation"));
+    let wanted = input.get("agent").and_then(|a| a.as_str()).filter(|a| crate::agents::index::by_id(a).is_some()).map(|a| json!({ "agent": a, "model": input.get("model").cloned().unwrap_or(Value::Null) }));
+    let Some(found) = wanted.or_else(|| crate::agents::index::recorded(&conversation)) else { return };
+    if found.get("agent").and_then(|a| a.as_str()) == Some(crate::agents::claude::ID) {
+        return;
+    }
+    let Some(o) = entry.as_object_mut() else { return };
+    o.insert("agent".into(), found["agent"].clone());
+    if truthy(found.get("model")) {
+        o.insert("model".into(), found["model"].clone());
+    }
+    o.remove("fresh");
+}
+
 fn same_conversation(x: &Value, input: &Value) -> bool {
     x.get("conversation") == input.get("conversation")
 }
@@ -744,7 +819,8 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
                     if !truthy(input.get("conversation")) || !truthy(input.get("name")) {
                         return (400, json!({ "error": "faltan conversation y name" }));
                     }
-                    let e = json!({ "conversation": input["conversation"], "name": input["name"], "cwd": if truthy(input.get("cwd")) { input["cwd"].clone() } else { Value::Null }, "fresh": truthy(input.get("fresh")), "at": crate::core::time::now() });
+                    let mut e = json!({ "conversation": input["conversation"], "name": input["name"], "cwd": if truthy(input.get("cwd")) { input["cwd"].clone() } else { Value::Null }, "fresh": truthy(input.get("fresh")), "at": crate::core::time::now() });
+                    with_agent(&mut e, input);
                     list.push(e.clone());
                     write_config(&list);
                     e
@@ -1107,7 +1183,7 @@ fn check_question(s: &mut Session) {
 
 fn check_prompt(s: &mut Session) {
     check_question(s);
-    if late_dialog(s) {
+    if s.agent == crate::agents::claude::ID && late_dialog(s) {
         return;
     }
     let found = match &s.term {
@@ -1240,7 +1316,9 @@ pub fn adopt(conversation: &str, name: &str) {
             if let Some(c) = cwd {
                 e.insert("cwd".into(), json!(c));
             }
-            list.push(Value::Object(e));
+            let mut e = Value::Object(e);
+            with_agent(&mut e, &Value::Null);
+            list.push(e);
         }
         Some(e) => {
             if !truthy(e.get("cwd"))
@@ -1535,6 +1613,38 @@ mod tests {
         assert_eq!(list[0]["onDemand"], true);
         assert_eq!(list[1]["onDemand"], true);
         assert_eq!(hosted_conversations(), vec!["c2".to_string()]);
+    }
+
+    #[test]
+    fn a_gemini_session_keeps_its_agent_and_model_when_adopted_or_started_again() {
+        let _g = crate::testkit::fresh();
+        let gem = "11111111-2222-4333-8444-000000000201";
+        crate::sessions::registry::change_routes(|r| r["areas"]["gem"] = json!({ "title": "Gem", "conversation": gem, "agent": "antigravity", "model": "gemini-4-carbon-medium" }));
+        adopt(gem, "Gem");
+        adopt("c3", "Claude");
+        let list = read_config();
+        assert_eq!(list[0]["agent"], "antigravity");
+        assert_eq!(list[0]["model"], "gemini-4-carbon-medium");
+        assert_eq!(list[1].get("agent"), None);
+        let (agent, model) = agent_of_entry(&json!({ "conversation": gem }), gem);
+        assert_eq!((agent.id(), model.as_deref()), ("antigravity", Some("gemini-4-carbon-medium")));
+        let (agent, model) = agent_of_entry(&json!({ "conversation": "c3" }), "c3");
+        assert_eq!((agent.id(), model), ("claude", None));
+        let mut e = json!({ "conversation": "c4", "fresh": true });
+        with_agent(&mut e, &json!({ "agent": "antigravity", "model": "gemini-4-neon-medium" }));
+        assert_eq!(e, json!({ "conversation": "c4", "agent": "antigravity", "model": "gemini-4-neon-medium" }));
+        let mut e = json!({ "conversation": "c5", "fresh": true });
+        with_agent(&mut e, &json!({ "agent": "claude" }));
+        assert_eq!(e, json!({ "conversation": "c5", "fresh": true }));
+        assert_eq!(gemini_dialog_keys("Accessing workspace: /x Do you trust the contents of this project? > Yes, I trust this folder   No, exit   ↑/↓ Navigate · enter Confirm"), Some("\r"));
+        assert_eq!(gemini_dialog_keys("Do you trust the contents of this project?   Yes, I trust this folder > No, exit  enter Confirm"), Some("\x1b[A\r"));
+        assert_eq!(gemini_dialog_keys("Do you trust the contents of this project?"), None);
+        let mut s = Session::new(gem, "Gem");
+        s.agent = crate::agents::antigravity::ID;
+        s.buffer = "autocompact at 90% ... esc to not now".into();
+        s.total = s.buffer.len();
+        check_prompt(&mut s);
+        assert_eq!(s.late_mark, 0);
     }
 
     #[test]

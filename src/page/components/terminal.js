@@ -1,5 +1,6 @@
 import { h, toast, state, requestOrFail } from "../lib/base.js";
 import { t } from "../lib/i18n.js";
+import { geminiLabel, geminiOf } from "./new-session.js";
 
 const KEYS = [
   ["Esc", "\x1b", t("Interrumpe lo que esté haciendo (como Escape en VS Code)")],
@@ -41,7 +42,13 @@ function loadXterm() {
 const MODEL_NAMES = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 const EFFORT_NAMES = { low: t("bajo"), medium: t("medio"), high: t("alto"), xhigh: t("muy alto"), max: t("máximo") };
 
+function agentMark(conversation) {
+  const gemini = geminiOf(conversation);
+  return gemini ? h("span", { class: "term-agent", title: t("Sesión de Gemini (Antigravity CLI). El modelo se elige al crearla."), text: geminiLabel(gemini.model) }) : null;
+}
+
 function profileControls(conversation, name) {
+  if (geminiOf(conversation)) return agentMark(conversation);
   const p = (state.convProfiles || {})[conversation];
   if (!p) return null;
   const current = { model: p.custom && p.model !== p.defaults.model ? p.model : "", effort: p.custom && p.effort !== p.defaults.effort ? p.effort : "" };
@@ -115,6 +122,7 @@ const ACTIVITY = { busy: ["busy", t("Trabajando")], idle: ["on", t("Esperando")]
 function activityOf(conversation) {
   const live = ((state.sessions && state.sessions.list) || []).find((x) => x.conversation === conversation);
   if (!live) return ["", t("Dormida")];
+  if (live.agent && !live.status) return ["on", t("Abierta")];
   if (live.status === "idle" && live.background) return ["on", t("Esperando · con proceso de fondo")];
   return ACTIVITY[live.status] || ["bad", live.status ? t("Estado «{status}»", { status: live.status }) : t("Abierta")];
 }

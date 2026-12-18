@@ -6,12 +6,13 @@ use std::sync::{LazyLock, Mutex};
 use serde_json::{Map, Value, json};
 
 use super::tasks::{clip, error_res, is_true, js_string, obj, ok, text_or_empty};
+use crate::agents::antigravity;
 use crate::core::config::{self, Project, main_project};
 use crate::core::data::{mutate, now};
 use crate::core::json::truthy;
 use crate::core::time::now_ms;
 use crate::server::http::{Res, send};
-use crate::sessions::registry::{change_routes, create_conversation, live_sessions, load_routes, open_in_vs_code, real_area, rename_area, sessions_cli, title_key};
+use crate::sessions::registry::{change_routes, create_antigravity_conversation, create_conversation, live_sessions, load_routes, open_in_vs_code, real_area, rename_area, sessions_cli, title_key};
 
 const CREATING_MS: i64 = 2 * 60000;
 
@@ -153,18 +154,24 @@ pub fn handle_session(input: &Value) -> Res {
     ok()
 }
 
-fn link_new(clean: &str, epic_key: Option<&Value>, epic_name: Option<&Value>, created: Option<String>, project: &Project) -> Res {
+fn link_new(clean: &str, epic_key: Option<&Value>, epic_name: Option<&Value>, created: Option<String>, project: &Project, agent: Option<&Value>) -> Res {
     let conversations = |list: &Option<Vec<Value>>| -> Vec<Value> { list.clone().unwrap_or_default() };
     let before: HashSet<String> = conversations(&live_sessions()).iter().map(|s| js_string(s.get("conversation"))).collect();
     let own = if project.id != main_project().id { Some(project.clone()) } else { None };
     if let Some(created) = created.clone() {
         let name = clean.to_string();
-        let cwd = own.as_ref().map(|p| p.root.clone().unwrap_or_default().to_string_lossy().into_owned());
+        let cwd = if own.is_some() || agent.is_some() { project.root.clone().map(|r| r.to_string_lossy().into_owned()) } else { None };
+        let agent = agent.cloned();
         std::thread::spawn(move || {
             crate::sessions::host::ensure_host();
             let mut body = json!({ "conversation": created, "name": name });
             if let Some(cwd) = cwd {
                 obj(&mut body).insert("cwd".into(), json!(cwd));
+            }
+            if let Some(Value::Object(a)) = agent {
+                for (k, v) in a {
+                    obj(&mut body).insert(k, v);
+                }
             }
             let _ = crate::sessions::host::host_request("POST", "/start", Some(&body));
         });
@@ -193,6 +200,17 @@ fn link_new(clean: &str, epic_key: Option<&Value>, epic_name: Option<&Value>, cr
         let areas = areas_mut(r);
         let existing = areas.get(&k).cloned().unwrap_or(Value::Null);
         let mut entry = merged(json!({ "title": clean, "epics": {} }), &[&existing, &link, &own_project]);
+        match agent {
+            Some(a) => {
+                for (key, v) in a.as_object().into_iter().flatten() {
+                    obj(&mut entry).insert(key.clone(), v.clone());
+                }
+            }
+            None => {
+                obj(&mut entry).shift_remove("agent");
+                obj(&mut entry).shift_remove("model");
+            }
+        }
         if !is_true(&entry, "epics") {
             obj(&mut entry).insert("epics".into(), json!({}));
         }
@@ -233,16 +251,31 @@ pub fn handle_new_session(input: &Value) -> Res {
     if !project.root.as_ref().is_some_and(|r| !r.as_os_str().is_empty() && r.exists()) {
         return error_res(400, &format!("{} no tiene carpeta en este ordenador", project.name));
     }
+    let gemini = input.get("agent").and_then(Value::as_str) == Some(antigravity::ID);
+    let model = input.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).unwrap_or(antigravity::DEFAULT_MODEL);
+    if gemini && !antigravity::is_model(model) {
+        return error_res(400, &format!("modelo de Gemini no válido: {model}"));
+    }
     let key = format!("{}|{}", project.id, title_key(&clean));
     {
         let mut creating = CREATING.lock().unwrap_or_else(|p| p.into_inner());
         if now_ms() - creating.get(&key).copied().unwrap_or(0) < CREATING_MS {
             return error_res(409, &format!("«{clean}» ya se está creando"));
         }
-        creating.insert(key, now_ms());
+        creating.insert(key.clone(), now_ms());
+    }
+    if gemini {
+        let root = project.root.clone().unwrap_or_default();
+        return match create_antigravity_conversation(&clean, &root, model) {
+            Ok(id) => link_new(&clean, input.get("epicKey"), input.get("epicName"), Some(id), &project, Some(&json!({ "agent": antigravity::ID, "model": model }))),
+            Err(e) => {
+                CREATING.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+                error_res(500, &e)
+            }
+        };
     }
     let created = create_conversation(&clean, project.root.as_deref());
-    link_new(&clean, input.get("epicKey"), input.get("epicName"), created, &project)
+    link_new(&clean, input.get("epicKey"), input.get("epicName"), created, &project, None)
 }
 
 pub fn handle_epic(input: &Value) -> Res {
@@ -281,6 +314,22 @@ mod tests {
         assert_eq!(handle_session(&json!({ "name": "Investigación inicial", "areaId": "herrero", "keepOpen": false })).code, 200);
         assert_eq!(load_routes()["areas"]["herrero"].get("keepOpen"), None);
         assert_eq!(handle_session(&json!({ "name": "x", "areaId": "nope", "keepOpen": true })).code, 400);
+    }
+
+    #[test]
+    fn a_gemini_session_is_marked_in_its_area_and_a_wrong_gemini_model_is_refused() {
+        let _guard = crate::testkit::fresh();
+        change_routes(|r| {
+            areas_mut(r).insert("gem".into(), json!({ "title": "Gem", "epics": {}, "conversation": "11111111-2222-4333-8444-000000000301", "agent": "antigravity", "model": "gemini-4-neon-medium" }));
+            areas_mut(r).insert("cla".into(), json!({ "title": "Cla", "epics": {}, "conversation": "11111111-2222-4333-8444-000000000302" }));
+        });
+        let rows = targets(&load(), &load_routes());
+        let gem = rows.iter().find(|a| a["id"] == json!("gem")).unwrap();
+        assert_eq!((gem["agent"].clone(), gem["model"].clone()), (json!("antigravity"), json!("gemini-4-neon-medium")));
+        assert_eq!(rows.iter().find(|a| a["id"] == json!("cla")).unwrap().get("agent"), None);
+        let r = handle_new_session(&json!({ "title": "Gem dos", "agent": "antigravity", "model": "gemini-4-carbon-xhigh" }));
+        assert_eq!(r.code, 400);
+        assert_eq!(r.body_text(), r#"{"error":"modelo de Gemini no válido: gemini-4-carbon-xhigh"}"#);
     }
 
     #[test]

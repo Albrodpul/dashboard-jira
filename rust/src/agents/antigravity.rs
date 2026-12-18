@@ -1,0 +1,233 @@
+use crate::agents::index::Agent;
+use regex::Regex;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::LazyLock;
+
+pub const ID: &str = "antigravity";
+pub const NAME: &str = "Antigravity CLI";
+pub const DEFAULT_MODEL: &str = "gemini-4-neon-medium";
+pub const MODELS: [&str; 7] = ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"];
+pub const MODE: &str = "accept-edits";
+pub static ENV_VARIABLES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(CLAUDE_CODE_|CLAUDECODE|CLAUDE_PID|CLAUDE_ENV_FILE|CLAUDE_AGENT_SDK|CLAUDE_EFFORT|AI_AGENT|ELECTRON_RUN_AS_NODE|MCP_TIMEOUT)").unwrap());
+static UUID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").unwrap());
+static HOSTED_BIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(antigravity|\bagy)(\.exe)?\b").unwrap());
+
+fn text(options: &Value, key: &str) -> String {
+    match options.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => crate::core::json::stringify(other),
+    }
+}
+
+pub fn home() -> PathBuf {
+    crate::core::platform::home_dir().join(".gemini").join("antigravity-cli")
+}
+
+pub fn conversations_dir() -> PathBuf {
+    home().join("conversations")
+}
+
+pub fn is_model(model: &str) -> bool {
+    MODELS.contains(&model)
+}
+
+pub fn binary() -> Option<String> {
+    if let Ok(b) = std::env::var("AGY_BIN")
+        && !b.is_empty()
+    {
+        return std::path::Path::new(&b).is_file().then_some(b);
+    }
+    let name = format!("agy{}", crate::core::platform::EXE);
+    let mut places: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    places.extend([PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin"), crate::core::platform::home_dir().join(".local").join("bin")]);
+    places.into_iter().map(|d| d.join(&name)).find(|f| f.is_file()).map(|f| f.to_string_lossy().to_string())
+}
+
+pub fn cli() -> String {
+    binary().unwrap_or_else(|| format!("agy{}", crate::core::platform::EXE))
+}
+
+pub fn hosted_args(options: &Value) -> Vec<String> {
+    let model = Some(text(options, "model")).filter(|m| is_model(m)).unwrap_or_else(|| DEFAULT_MODEL.to_string());
+    vec!["--conversation".into(), text(options, "conversation"), "--model".into(), model, "--mode".into(), MODE.into()]
+}
+
+pub fn create_args(options: &Value) -> Vec<String> {
+    vec!["-p".into(), text(options, "prompt"), "--output-format".into(), "json".into(), "--model".into(), text(options, "model")]
+}
+
+pub fn one_shot_args(options: &Value) -> Vec<String> {
+    vec!["-p".into(), text(options, "prompt"), "--model".into(), text(options, "model")]
+}
+
+pub fn created_conversation(output: &str) -> Option<String> {
+    let line = output.lines().rev().find(|l| l.trim_start().starts_with('{'))?;
+    let v = crate::core::json::parse(line.trim())?;
+    if v.get("status").and_then(Value::as_str) != Some("SUCCESS") {
+        return None;
+    }
+    v.get("conversation_id").and_then(Value::as_str).filter(|c| UUID.is_match(c)).map(str::to_string)
+}
+
+pub fn conversation_exists(conversation: &str) -> bool {
+    UUID.is_match(conversation) && conversations_dir().join(format!("{conversation}.db")).is_file()
+}
+
+pub fn seen(conversation: &str, token: &str) -> bool {
+    if !UUID.is_match(conversation) || token.is_empty() {
+        return false;
+    }
+    let dir = conversations_dir();
+    let needle = token.as_bytes();
+    [format!("{conversation}.db-wal"), format!("{conversation}.db")].iter().any(|f| std::fs::read(dir.join(f)).is_ok_and(|bytes| bytes.windows(needle.len()).any(|w| w == needle)))
+}
+
+pub fn is_hosted_command_line(line: &str) -> bool {
+    HOSTED_BIN.is_match(line) && line.contains("--conversation")
+}
+
+fn runs(pid: u32, conversation: &str) -> bool {
+    if cfg!(windows) {
+        return true;
+    }
+    let line = crate::core::platform::command_line(pid);
+    is_hosted_command_line(&line) && line.contains(conversation)
+}
+
+pub fn live_entries() -> Option<Vec<Value>> {
+    let mut out = Vec::new();
+    for e in crate::sessions::host::read_config() {
+        if e.get("agent").and_then(Value::as_str) != Some(ID) {
+            continue;
+        }
+        let conversation = text(&e, "conversation");
+        let Some(pid) = e.get("pid").and_then(Value::as_u64).filter(|p| *p > 0) else { continue };
+        let Some(started) = e.get("startedMs").and_then(Value::as_f64) else { continue };
+        if conversation.is_empty() || !runs(pid as u32, &conversation) {
+            continue;
+        }
+        out.push(json!({
+            "name": e.get("name").cloned().unwrap_or(Value::Null),
+            "conversation": conversation,
+            "cwd": e.get("cwd").cloned().unwrap_or(Value::Null),
+            "pid": pid,
+            "startedMs": started,
+            "background": false,
+            "statusSinceMs": null,
+            "agent": ID,
+            "model": e.get("model").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    Some(out)
+}
+
+pub struct Antigravity;
+
+impl Agent for Antigravity {
+    fn id(&self) -> &'static str {
+        ID
+    }
+    fn name(&self) -> &'static str {
+        NAME
+    }
+    fn home(&self) -> PathBuf {
+        home()
+    }
+    fn sessions_dir(&self) -> PathBuf {
+        home().join("presence")
+    }
+    fn transcripts_dir(&self) -> PathBuf {
+        conversations_dir()
+    }
+    fn credentials_file(&self) -> PathBuf {
+        home().join("settings.json")
+    }
+    fn transcript_folder(&self, _root: &str) -> String {
+        String::new()
+    }
+    fn env_variables(&self) -> &'static Regex {
+        &ENV_VARIABLES
+    }
+    fn token_variable(&self) -> &'static str {
+        ""
+    }
+    fn cli(&self) -> String {
+        cli()
+    }
+    fn command(&self, args: &[String], _fallback: Option<&str>) -> (String, Vec<String>) {
+        (cli(), args.to_vec())
+    }
+    fn editor_binary(&self) -> Option<String> {
+        None
+    }
+    fn hosted_args(&self, options: &Value) -> Vec<String> {
+        hosted_args(options)
+    }
+    fn create_args(&self, options: &Value) -> Vec<String> {
+        create_args(options)
+    }
+    fn wake_args(&self, prompt: &str) -> Vec<String> {
+        one_shot_args(&json!({ "prompt": prompt, "model": DEFAULT_MODEL }))
+    }
+    fn one_shot_args(&self, options: &Value) -> Vec<String> {
+        one_shot_args(options)
+    }
+    fn is_hosted_command_line(&self, line: &str) -> bool {
+        is_hosted_command_line(line)
+    }
+    fn editor_url(&self, _conversation: Option<&str>) -> String {
+        String::new()
+    }
+    fn folder_of_conversation(&self, id: &str) -> Option<String> {
+        conversation_exists(id).then(|| conversations_dir().to_string_lossy().to_string())
+    }
+    fn live_entries(&self) -> Option<Vec<Value>> {
+        live_entries()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_antigravity_adapter_resumes_by_conversation_with_its_model_and_accepts_edits() {
+        let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-carbon-medium", "fresh": true, "profile": ["--model", "opus"] })), v(&["--conversation", "c1", "--model", "gemini-4-carbon-medium", "--mode", "accept-edits"]));
+        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "opus" })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits"]));
+        assert_eq!(create_args(&json!({ "prompt": "p", "model": "gemini-4-neon-medium" })), v(&["-p", "p", "--output-format", "json", "--model", "gemini-4-neon-medium"]));
+        assert!(is_model("gemini-4-neon-xhigh") && !is_model("gemini-4-carbon-xhigh") && !is_model("opus"));
+        assert!(is_hosted_command_line("/opt/homebrew/Caskroom/antigravity-cli/1.6.0/antigravity --conversation c1 --model m"));
+        assert!(is_hosted_command_line("agy --conversation c1"));
+        assert!(!is_hosted_command_line("/Users/a/.local/bin/claude --resume c1"));
+        assert!(!is_hosted_command_line("agy -p hola"));
+    }
+
+    #[test]
+    fn the_conversation_id_is_read_from_the_json_that_print_mode_returns() {
+        let ok = r#"{"conversation_id":"645d31d1-c2b5-4993-a997-c4f3c302957e","status":"SUCCESS","response":"ok\n","num_turns":1}"#;
+        assert_eq!(created_conversation(ok).as_deref(), Some("645d31d1-c2b5-4993-a997-c4f3c302957e"));
+        assert_eq!(created_conversation(&format!("aviso\n{ok}\n")).as_deref(), Some("645d31d1-c2b5-4993-a997-c4f3c302957e"));
+        assert_eq!(created_conversation(r#"{"conversation_id":"645d31d1-c2b5-4993-a997-c4f3c302957e","status":"ERROR"}"#), None);
+        assert_eq!(created_conversation(r#"{"conversation_id":"x","status":"SUCCESS"}"#), None);
+        assert_eq!(created_conversation(""), None);
+    }
+
+    #[test]
+    fn a_delivery_mark_is_found_in_the_conversation_database_or_its_write_ahead_log() {
+        let sb = crate::testkit::sandbox();
+        let dir = sb.home.join(".gemini").join("antigravity-cli").join("conversations");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "645d31d1-c2b5-4993-a997-c4f3c3029000";
+        std::fs::write(dir.join(format!("{id}.db")), b"SQLite format 3\x00\x01Tablero: hola [env\xc3\xado E1]\x00").unwrap();
+        std::fs::write(dir.join(format!("{id}.db-wal")), b"\x00\x02Tablero: otra [env\xc3\xado E2]").unwrap();
+        assert!(conversation_exists(id));
+        assert!(seen(id, "[envío E1]"));
+        assert!(seen(id, "[envío E2]"));
+        assert!(!seen(id, "[envío E3]"));
+        assert!(!seen("645d31d1-c2b5-4993-a997-c4f3c3029001", "[envío E1]"));
+        assert!(!conversation_exists("../x"));
+    }
+}

@@ -4,8 +4,9 @@ import { currentProject, hasModule, mixedProjects, mainProject, projectTitle, in
 import { openTalk } from "./talk.js";
 import { group } from "../components/settings-ui.js";
 import { t, tn, LOCALE } from "../lib/i18n.js";
+import { askNewSession, geminiLabel, geminiOf } from "../components/new-session.js";
 
-export function createSession(name, epic, btn) {
+export function createSession(name, epic, btn, choice) {
   const clean = String(name || "").trim();
   if (!clean) {
     toast(t("Escribe un nombre para la sesión."));
@@ -17,12 +18,13 @@ export function createSession(name, epic, btn) {
     btn.disabled = true;
     btn.textContent = t("Creando…");
   }
-  return requestOrFail("/api/new-session", { title: clean, epicKey: epic ? epic.key : undefined, epicName: epic ? epic.name : undefined, project: currentProject() || undefined })
+  const agent = choice && choice.agent ? { agent: choice.agent, model: choice.model } : {};
+  return requestOrFail("/api/new-session", { title: clean, epicKey: epic ? epic.key : undefined, epicName: epic ? epic.name : undefined, project: currentProject() || undefined, ...agent })
     .then((d) => {
       created = d.area;
       toast(d.open ? t("Sesión «{name}» creada y en marcha.", { name: clean }) : t("Sesión «{name}» creada, pero todavía no ha arrancado. Ábrela desde su fila.", { name: clean }));
     })
-    .catch(() => toast(t("No se pudo crear la sesión.")))
+    .catch((e) => toast(agent.agent && e && e.message ? t("No se pudo crear la sesión: {error}", { error: e.message }) : t("No se pudo crear la sesión.")))
     .then(() => {
       if (btn) {
         btn.disabled = false;
@@ -179,6 +181,8 @@ const hhmm = (iso) => (iso ? new Date(iso).toLocaleTimeString(LOCALE, { hour: "2
 
 function rowFacts(a) {
   const parts = [];
+  const gemini = geminiOf(a.conversation);
+  if (gemini) parts.push(geminiLabel(gemini.model));
   if (mixedProjects()) parts.push(projectName(a.project || mainProject()));
   const task = currentTask(a);
   if (task) parts.push(`${task.key} ${task.title || ""}`.trim());
@@ -255,7 +259,7 @@ function epicRow(e, suggestion) {
     ? null
     : suggestion
       ? button(`→ ${suggestion.name}`, { title: t("Propuesta: la sesión «{name}»", { name: suggestion.name }), onClick: (b) => ((b.disabled = true), post("/api/epic", { key: e.key, name: e.name, area: suggestion.id }, t("{key} va a la sesión «{name}».", { key: e.key, name: suggestion.name }))) })
-      : button(t("Sesión nueva"), { cls: "subtle", onClick: (b) => { const n = window.prompt(t("Nombre de la sesión nueva para {key} {name}", { key: e.key, name: e.name }), e.name); if (n) createSession(n, e, b); } });
+      : button(t("Sesión nueva"), { cls: "subtle", onClick: (b) => askNewSession(t("Nombre de la sesión nueva para {key} {name}", { key: e.key, name: e.name }), e.name).then((c) => c && createSession(c.name, e, b, c)) });
   return h("div", { class: "erow" }, [h("a", { class: "key jira-link", href: ticketUrl(e.key), target: "_blank", rel: "noopener noreferrer", text: e.key }), h("span", { class: "erow-name", text: e.name }), sel, extra]);
 }
 
@@ -367,7 +371,7 @@ let freeOpen = false;
 let sleepingOpen = false;
 
 function newSessionButton() {
-  return button(t("Nueva sesión"), { cls: "primary", onClick: (b) => { const n = window.prompt(t("Nombre de la sesión nueva")); if (n && n.trim()) createSession(n.trim(), null, b); } });
+  return button(t("Nueva sesión"), { cls: "primary", onClick: (b) => askNewSession(t("Nombre de la sesión nueva")).then((c) => c && createSession(c.name, null, b, c)) });
 }
 
 function applySearch(root) {

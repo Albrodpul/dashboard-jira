@@ -19,11 +19,18 @@ pub type WriteFn = Box<dyn Fn(&str, &str) -> Result<Value, String> + Send + Sync
 pub type WaitFn = Box<dyn Fn(u64) + Send + Sync>;
 pub type WakeFn = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
 
+pub type SeenFn = Box<dyn Fn(&str, &str) -> Option<bool> + Send + Sync>;
+
 pub struct Deps {
     pub transcript: TranscriptFn,
     pub write: WriteFn,
     pub wait: WaitFn,
     pub wake: WakeFn,
+    pub seen: SeenFn,
+}
+
+fn seen_by_own_agent(conversation: &str, token: &str) -> Option<bool> {
+    crate::agents::index::is_antigravity(conversation).then(|| crate::agents::antigravity::seen(conversation, token))
 }
 
 impl Default for Deps {
@@ -33,6 +40,7 @@ impl Default for Deps {
             write: Box::new(|conversation, data| crate::sessions::host::host_request("POST", "/input", Some(&serde_json::json!({ "conversation": conversation, "data": data })))),
             wait: Box::new(|ms| std::thread::sleep(std::time::Duration::from_millis(ms))),
             wake: Box::new(|name, notice| crate::sessions::registry::wake_session(name, Some(notice))),
+            seen: Box::new(seen_by_own_agent),
         }
     }
 }
@@ -73,16 +81,16 @@ pub fn seen_anywhere(conversation: &str, token: &str, deps: Option<&Deps>) -> bo
             &fallback
         }
     };
-    seen_since((deps.transcript)(conversation).as_deref(), token, 0)
+    (deps.seen)(conversation, token).unwrap_or_else(|| seen_since((deps.transcript)(conversation).as_deref(), token, 0))
 }
 
-fn confirm(transcript: &TranscriptFn, wait: &WaitFn, conversation: &str, token: &str, from: u64, ms: u64) -> bool {
+fn confirm(deps: &Deps, conversation: &str, token: &str, from: u64, ms: u64) -> bool {
     let mut waited = 0;
     while waited <= ms {
-        if seen_since(transcript(conversation).as_deref(), token, from) {
+        if (deps.seen)(conversation, token).unwrap_or_else(|| seen_since((deps.transcript)(conversation).as_deref(), token, from)) {
             return true;
         }
-        wait(POLL_MS);
+        (deps.wait)(POLL_MS);
         waited += POLL_MS;
     }
     false
@@ -119,11 +127,11 @@ pub fn type_into(conversation: &str, text: &str, token: &str, deps: Option<&Deps
     put(&format!("\x1b[200~{body}\x1b[201~"))?;
     (deps.wait)(PASTE_SETTLE_MS);
     put("\r")?;
-    if confirm(&deps.transcript, &deps.wait, conversation, token, from, CONFIRM_MS) {
+    if confirm(deps, conversation, token, from, CONFIRM_MS) {
         return Ok(json!({ "ok": true }));
     }
     put("\r")?;
-    if confirm(&deps.transcript, &deps.wait, conversation, token, from, CONFIRM_MS) {
+    if confirm(deps, conversation, token, from, CONFIRM_MS) {
         return Ok(json!({ "ok": true, "retried": true }));
     }
     Ok(json!({ "ok": false, "error": "el mensaje no aparece en la conversación de la sesión: puede tener un diálogo abierto o estar arrancando. Mírala en Chats" }))
@@ -144,7 +152,7 @@ pub fn send_message_into(conversation: Option<&str>, send_to: &str, text: &str, 
     let Some(conversation) = conversation else {
         return if ok { json!({ "ok": true, "unconfirmed": true }) } else { json!({ "ok": false, "error": "no se pudo mandar el mensaje entre sesiones" }) };
     };
-    if confirm(&deps.transcript, &deps.wait, conversation, token, from, CONFIRM_MS) {
+    if confirm(deps, conversation, token, from, CONFIRM_MS) {
         return json!({ "ok": true });
     }
     json!({ "ok": false, "error": if ok { "el mensaje entre sesiones no aparece en la conversación de destino" } else { "no se pudo mandar el mensaje entre sesiones" } })
@@ -171,6 +179,7 @@ mod tests {
                 Ok(json!({ "ok": true }))
             }),
             wake: Box::new(|_, _| true),
+            seen: Box::new(|_, _| None),
         }
     }
 
@@ -196,6 +205,19 @@ mod tests {
         assert_eq!(r["ok"], false);
         assert_eq!(writes.lock().unwrap().len(), 3);
         assert_eq!(type_into(conv, "sin marca", "[envío E9]", Some(&deps(file.clone(), writes.clone(), 99))).unwrap_err(), "el mensaje no lleva su marca de envío");
+    }
+
+    #[test]
+    fn a_session_of_another_agent_confirms_the_delivery_in_its_own_store_instead_of_a_claude_transcript() {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let mut d = deps(PathBuf::from("/nonexistent"), writes.clone(), 99);
+        let enters = writes.clone();
+        d.seen = Box::new(move |_, _| Some(enters.lock().unwrap().iter().any(|x| x == "\r")));
+        assert_eq!(type_into("c1", "Tablero: x [envío E7]", "[envío E7]", Some(&d)).unwrap(), json!({ "ok": true }));
+        assert_eq!(writes.lock().unwrap().len(), 2);
+        assert!(seen_anywhere("c1", "[envío E7]", Some(&d)));
+        d.seen = Box::new(|_, _| None);
+        assert!(!seen_anywhere("c1", "[envío E7]", Some(&d)));
     }
 
     #[test]

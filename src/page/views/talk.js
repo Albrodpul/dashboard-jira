@@ -3,6 +3,7 @@ import { sessionNutria } from "../components/nutria.js";
 import { state, h, button, toast, requestOrFail, render, refresh, empty, switchView } from "../lib/base.js";
 import { currentProject, mixedProjects as mixed, projectName } from "../components/project-filter.js";
 import { t } from "../lib/i18n.js";
+import { askNewSession, geminiLabel, geminiOf } from "../components/new-session.js";
 
 let talkTo = "board";
 try {
@@ -116,13 +117,14 @@ function talkName(conversation) {
   return (live && (live.title || live.name)) || (hosted && hosted.name) || t("Sesión");
 }
 
-function newTalkSession(b) {
+async function newTalkSession(b) {
   const project = currentProject();
-  const name = window.prompt(mixed() ? t("Nombre de la sesión nueva (en {project}; para otro proyecto, elígelo arriba)", { project: projectName((workspaceList()[0] || {}).id) }) : t("Nombre de la sesión nueva"), "");
-  if (!name || !name.trim()) return;
+  const choice = await askNewSession(mixed() ? t("Nombre de la sesión nueva (en {project}; para otro proyecto, elígelo arriba)", { project: projectName((workspaceList()[0] || {}).id) }) : t("Nombre de la sesión nueva"), "");
+  if (!choice) return;
+  const name = choice.name;
   b.disabled = true;
   b.textContent = t("Creando…");
-  requestOrFail("/api/new-session", { title: name.trim(), project: project || undefined })
+  requestOrFail("/api/new-session", { title: name.trim(), project: project || undefined, ...(choice.agent ? { agent: choice.agent, model: choice.model } : {}) })
     .then((d) => {
       if (d.conversation) {
         justCreated.add(d.conversation);
@@ -131,7 +133,7 @@ function newTalkSession(b) {
       toast(d.open ? t("Sesión «{name}» creada.", { name: name.trim() }) : t("Sesión «{name}» creada; está arrancando.", { name: name.trim() }));
       return refresh(true);
     })
-    .catch(() => toast(t("No se pudo crear la sesión.")))
+    .catch((e) => toast(choice.agent && e && e.message ? t("No se pudo crear la sesión: {error}", { error: e.message }) : t("No se pudo crear la sesión.")))
     .then(() => render());
 }
 
@@ -141,6 +143,7 @@ function talkActivity(conversation) {
   if (!conversation) return ["", t("Sin registrar")];
   const live = ((state.sessions && state.sessions.list) || []).find((x) => x.conversation === conversation);
   if (live && live.status === "idle" && live.background) return ["on", t("Esperando · con proceso de fondo")];
+  if (live && live.agent && !live.status) return ["on", t("Abierta")];
   if (live) return TALK_STATES[live.status] || ["bad", live.status ? t("Estado «{status}»", { status: live.status }) : t("Abierta")];
   const hosted = (state.hosted || []).some((x) => x.conversation === conversation && !x.waitingForVsCode);
   return ["", hosted ? t("Dormida") : t("Fuera del tablero")];
@@ -162,8 +165,14 @@ export function renderTalk(root) {
   renderTalkMain(main, others);
 }
 
+function withAgent(conversation, what) {
+  const gemini = geminiOf(conversation);
+  return gemini ? `${what} · ${geminiLabel(gemini.model)}` : what;
+}
+
 function talkItem([k, label, conversation], kept, onPick) {
-  const [dot, what] = talkActivity(conversation);
+  const [dot, activity] = talkActivity(conversation);
+  const what = withAgent(conversation, activity);
   return h("button", { type: "button", class: "talk-item", "aria-current": k === talkTo ? "true" : "false", onclick: () => onPick(k) }, [
     sessionNutria(TALK_NAMES[k] || label, dot),
     h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name" }, [label, mixed() && (FIXED_TALK.includes(k) || kept.has(k)) ? pin() : null]), h("span", { class: "talk-item-state", text: what })]),
@@ -205,7 +214,7 @@ function renderTalkMain(root, others) {
   const [dot, what] = talkActivity(current[2]);
   const pick = h("button", { type: "button", class: "chat-pick", "aria-expanded": String(pickerOpen), "aria-label": t("Qué sesión ver"), onclick: () => { if (pickerOpen) closePicker(); else pickerOpen = true; render(); } }, [
     sessionNutria(TALK_NAMES[current[0]] || current[1], dot),
-    h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name", text: current[1] }), h("span", { class: "talk-item-state", text: what })]),
+    h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name", text: current[1] }), h("span", { class: "talk-item-state", text: withAgent(current[2], what) })]),
     h("span", { class: "chat-pick-chev", "aria-hidden": "true", text: pickerOpen ? "▴" : "▾" }),
   ]);
   const newButton = h("button", { type: "button", class: "btn chat-new", text: t("+ Nueva"), onclick: (e) => newTalkSession(e.currentTarget) });

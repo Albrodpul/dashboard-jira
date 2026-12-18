@@ -345,7 +345,7 @@ pub fn state() -> Value {
     let hosted = crate::sessions::host::read_config();
     let overrides = d.get("sessionOverrides").filter(|v| truthy(Some(v))).cloned().unwrap_or(json!({}));
     let mut conv_profiles = Map::new();
-    for e in &hosted {
+    for e in hosted.iter().filter(|e| crate::agents::index::of_entry(e).id() == crate::agents::claude::ID) {
         let conv = match e.get("conversation") {
             Some(Value::String(s)) => s.clone(),
             Some(other) => crate::core::json::stringify(other),

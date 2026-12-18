@@ -2,6 +2,7 @@ import { renderPermissions } from "../components/permissions.js";
 import { nutria } from "../components/nutria.js";
 import { state, choice, drafts, h, button, when, minutesSince, fmtDay, reviewer, reviewStatus, toast, request, requestOrFail, post, saveTask, whoSends, areaName, taskAreaSelect, areaSelect, render, refresh, switchView, empty, openTicket, limitsFor, holdOf, limitChips } from "../lib/base.js";
 import { createSession } from "./sessions.js";
+import { askNewSession as askSessionChoice } from "../components/new-session.js";
 import { mixedProjects, projectName, projectChip, mainProject } from "../components/project-filter.js";
 import { t as tr, tn } from "../lib/i18n.js";
 
@@ -69,12 +70,13 @@ function changesList(t, title) {
 }
 
 function askNewSession(promptText, defaultName, epic, onCreated) {
-  const n = window.prompt(promptText, defaultName);
-  if (!n || !n.trim()) return render();
-  toast(tr("Creando la sesión nueva en el tablero…"));
-  createSession(n, epic, null).then((area) => {
-    if (area) onCreated(area);
-    render();
+  askSessionChoice(promptText, defaultName).then((c) => {
+    if (!c) return render();
+    toast(tr("Creando la sesión nueva en el tablero…"));
+    createSession(c.name, epic, null, c).then((area) => {
+      if (area) onCreated(area);
+      render();
+    });
   });
 }
 

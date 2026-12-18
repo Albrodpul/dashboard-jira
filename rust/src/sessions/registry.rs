@@ -462,9 +462,16 @@ pub fn live_status(status: Option<&str>, subagents: usize) -> String {
 }
 
 pub fn live_sessions() -> Option<Vec<Value>> {
-    let entries = agent().live_entries()?;
+    let mut entries = agent().live_entries()?;
+    entries.extend(crate::agents::antigravity::live_entries().unwrap_or_default());
     let mut out = Vec::new();
     for e in entries {
+        if str_of(&e, "agent") == Some(crate::agents::antigravity::ID) {
+            if let Some(v) = other_agent_live(&e) {
+                out.push(v);
+            }
+            continue;
+        }
         let Some(project) = crate::core::projects::project_of_path(str_of(&e, "cwd").filter(|c| !c.is_empty())) else { continue };
         if !process_alive(e.get("pid")) {
             continue;
@@ -490,6 +497,29 @@ pub fn live_sessions() -> Option<Vec<Value>> {
         }));
     }
     Some(out)
+}
+
+fn other_agent_live(e: &Value) -> Option<Value> {
+    let project = crate::core::projects::project_of_path(str_of(e, "cwd").filter(|c| !c.is_empty())).unwrap_or_else(|| crate::core::config::main_project().clone());
+    if !process_alive(e.get("pid")) {
+        return None;
+    }
+    let started = e.get("startedMs").and_then(|x| x.as_f64()).filter(|x| x.is_finite())?;
+    Some(json!({
+        "name": e.get("name").cloned().unwrap_or(Value::Null),
+        "conversation": e.get("conversation").cloned().unwrap_or(Value::Null),
+        "started": crate::core::time::iso(started as i64),
+        "status": null,
+        "subagents": 0,
+        "background": false,
+        "backgroundWhat": null,
+        "project": project.id,
+        "statusSince": null,
+        "doing": null,
+        "title": null,
+        "agent": e.get("agent").cloned().unwrap_or(Value::Null),
+        "model": e.get("model").cloned().unwrap_or(Value::Null),
+    }))
 }
 
 pub fn assign_refs(list: &[Value]) -> usize {
@@ -693,7 +723,7 @@ pub fn targets(d: &Doc, r: &Value) -> Vec<Value> {
             Some(p) if truthy(Some(p)) => p.clone(),
             _ => Value::String(crate::core::projects::main_id()),
         };
-        out.push(json!({
+        let mut row = json!({
             "id": id,
             "name": or_value(a.get("title"), Value::String(id.clone())),
             "sessionName": or_value(a.get("session"), Value::Null),
@@ -704,7 +734,9 @@ pub fn targets(d: &Doc, r: &Value) -> Vec<Value> {
             "epics": or_value(a.get("epics"), json!({})),
             "project": project,
             "keepOpen": truthy(a.get("keepOpen")),
-        }));
+        });
+        with_agent_of(&mut row, a);
+        out.push(row);
     }
     for s in open {
         let name = s.get("name").map(text).unwrap_or_default();
@@ -727,7 +759,7 @@ pub fn targets(d: &Doc, r: &Value) -> Vec<Value> {
             Some(p) if truthy(Some(p)) => p.clone(),
             _ => Value::String(crate::core::projects::main_id()),
         };
-        out.push(json!({
+        let mut row = json!({
             "id": format!("conv:{}", conversation.clone().unwrap_or_else(|| s.get("name").map(text).unwrap_or_else(|| "undefined".into()))),
             "name": "",
             "sessionName": s.get("name").cloned().unwrap_or(Value::Null),
@@ -739,9 +771,19 @@ pub fn targets(d: &Doc, r: &Value) -> Vec<Value> {
             "unnamed": true,
             "project": project,
             "vsCodeTitle": or_value(s.get("title"), Value::Null),
-        }));
+        });
+        with_agent_of(&mut row, s);
+        out.push(row);
     }
     out
+}
+
+fn with_agent_of(row: &mut Value, source: &Value) {
+    let Some(agent) = source.get("agent").filter(|a| truthy(Some(a))) else { return };
+    if let Some(o) = row.as_object_mut() {
+        o.insert("agent".into(), agent.clone());
+        o.insert("model".into(), source.get("model").cloned().unwrap_or(Value::Null));
+    }
 }
 
 pub fn real_area(id: &str) -> Option<String> {
@@ -753,10 +795,16 @@ fn env_without_vs_code() -> HashMap<String, String> {
 }
 
 pub fn clean_env() -> HashMap<String, String> {
-    let filter = agent().env_variables();
-    let mut env: HashMap<String, String> = std::env::vars().filter(|(k, _)| !filter.is_match(k)).collect();
-    if let Some(token) = session_token() {
-        env.insert(agent().token_variable().to_string(), token);
+    clean_env_for(agent())
+}
+
+pub fn clean_env_for(target: &dyn crate::agents::index::Agent) -> HashMap<String, String> {
+    let filter = target.env_variables();
+    let mut env: HashMap<String, String> = std::env::vars().filter(|(k, _)| !filter.is_match(k) && !crate::agents::claude::ENV_VARIABLES.is_match(k)).collect();
+    if !target.token_variable().is_empty()
+        && let Some(token) = session_token()
+    {
+        env.insert(target.token_variable().to_string(), token);
     }
     env
 }
@@ -805,6 +853,14 @@ pub fn create_conversation(name: &str, cwd: Option<&Path>) -> Option<String> {
     let cwd = cwd.map(Path::to_path_buf).unwrap_or_else(root);
     let r = run_bounded(&exe, &args, &RunOptions { cwd: Some(cwd), env: Some(env) }, 90000);
     (r.ok && transcript_of(&id).is_some()).then_some(id)
+}
+
+pub fn create_antigravity_conversation(name: &str, cwd: &Path, model: &str) -> Result<String, String> {
+    let Some(exe) = crate::agents::antigravity::binary() else { return Err("no encuentro agy (Antigravity CLI) en este ordenador".into()) };
+    let args = crate::agents::antigravity::create_args(&json!({ "prompt": format!("Sesión «{name}» creada desde el tablero de Jira. Responde solo «ok»."), "model": model }));
+    let env = clean_env_for(&crate::agents::antigravity::Antigravity);
+    let r = run_bounded(&exe, &args, &RunOptions { cwd: Some(cwd.to_path_buf()), env: Some(env) }, 120000);
+    crate::agents::antigravity::created_conversation(&r.out).ok_or_else(|| "Antigravity no ha creado la conversación (¿sesión iniciada en agy?)".to_string())
 }
 
 pub fn wake_session(name: &str, notice: Option<&str>) -> bool {
@@ -928,6 +984,29 @@ mod tests {
         let r = run_bounded(&exe, &args, &RunOptions::default(), 10000);
         assert!(r.ok);
         assert!(started.elapsed() < Duration::from_millis(3000));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_running_gemini_session_of_the_host_is_live_without_claude_only_details_and_a_dead_one_is_not() {
+        let _g = crate::testkit::fresh();
+        std::fs::create_dir_all(crate::agents::claude::sessions_dir()).unwrap();
+        let gem = "11111111-2222-4333-8444-000000000501";
+        let mut child = std::process::Command::new("sh").args(["-c", "sleep 30; true", "antigravity", "--conversation", gem]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let entry = |pid: u32| json!([{ "conversation": gem, "name": "Gem", "agent": "antigravity", "model": "gemini-4-neon-medium", "pid": pid, "startedMs": 1_700_000_000_000i64 }]);
+        std::fs::write(crate::core::data::DATA_DIR.join("host-sessions.json"), json::stringify(&entry(child.id()))).unwrap();
+        let live = live_sessions().unwrap();
+        let g = live.iter().find(|x| x["conversation"] == json!(gem)).unwrap();
+        assert_eq!(g["agent"], "antigravity");
+        assert_eq!(g["model"], "gemini-4-neon-medium");
+        assert_eq!(g["status"], Value::Null);
+        assert_eq!(g["subagents"], 0);
+        assert_eq!(g["project"], json!(crate::core::config::main_project().id));
+        std::fs::write(crate::core::data::DATA_DIR.join("host-sessions.json"), json::stringify(&entry(std::process::id()))).unwrap();
+        assert!(!live_sessions().unwrap().iter().any(|x| x["conversation"] == json!(gem)));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]

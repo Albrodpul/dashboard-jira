@@ -341,6 +341,9 @@ fn start_body(conversation: &str, name: Option<&Value>) -> Value {
 
 fn session_profile(input: &Value) -> Res {
     let Some(conversation) = valid_conversation(input) else { return error_res(400, "conversación no válida") };
+    if crate::agents::index::is_antigravity(&conversation) {
+        return error_res(400, "una sesión de Gemini no cambia de modelo: se elige al crearla");
+    }
     let profile = match crate::sessions::profiles::set_override(&conversation, opt_str(input, "model"), opt_str(input, "effort")) {
         Ok(p) => p,
         Err(e) => return error_res(400, &e),
@@ -383,6 +386,7 @@ fn host_action(input: &Value) -> Res {
                 }
                 start()
             }
+            "back" if crate::agents::index::is_antigravity(&conversation) => Err("una sesión de Gemini no se puede llevar a VS Code".to_string()),
             "back" => {
                 host::host_request("POST", "/release", Some(&json!({ "conversation": conversation })))?;
                 crate::sessions::registry::open_in_vs_code(Some(&conversation));
@@ -667,6 +671,16 @@ mod tests {
         assert_eq!(r.code, 400);
         assert_eq!(r.body_text(), r#"{"error":"conversación no válida"}"#);
         assert_eq!(session_profile(&json!({ "conversation": 5 })).code, 400);
+    }
+
+    #[test]
+    fn a_gemini_session_cannot_switch_to_a_claude_model() {
+        let _g = crate::testkit::fresh();
+        let gem = "11111111-2222-4333-8444-000000000401";
+        crate::sessions::registry::change_routes(|r| r["areas"]["gem"] = json!({ "title": "Gem", "conversation": gem, "agent": "antigravity", "model": "gemini-4-neon-medium" }));
+        let r = session_profile(&json!({ "conversation": gem, "model": "opus" }));
+        assert_eq!(r.body_text(), r#"{"error":"una sesión de Gemini no cambia de modelo: se elige al crearla"}"#);
+        assert_eq!(load().get("sessionOverrides"), None);
     }
 
     #[test]
