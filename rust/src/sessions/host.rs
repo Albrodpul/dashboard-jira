@@ -486,6 +486,7 @@ fn spawn(entry: &Value, notify: bool) -> bool {
     options.insert("permissionMode".into(), Value::String(PERMISSION_MODE.into()));
     if gemini {
         options.insert("model".into(), json!(model));
+        options.insert("trustAll".into(), json!(crate::sessions::permissions::conversation_trusts_all(&conversation)));
     } else {
         options.insert("profile".into(), json!(crate::sessions::profiles::profile_args(&conversation)));
     }

@@ -51,7 +51,11 @@ pub fn cli() -> String {
 
 pub fn hosted_args(options: &Value) -> Vec<String> {
     let model = Some(text(options, "model")).filter(|m| is_model(m)).unwrap_or_else(|| DEFAULT_MODEL.to_string());
-    vec!["--conversation".into(), text(options, "conversation"), "--model".into(), model, "--mode".into(), MODE.into()]
+    let mut out = vec!["--conversation".to_string(), text(options, "conversation"), "--model".into(), model, "--mode".into(), MODE.into()];
+    if options.get("trustAll").and_then(Value::as_bool) == Some(true) {
+        out.push("--dangerously-skip-permissions".into());
+    }
+    out
 }
 
 pub fn create_args(options: &Value) -> Vec<String> {
@@ -209,6 +213,7 @@ mod tests {
         let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-carbon-medium", "fresh": true, "profile": ["--model", "opus"] })), v(&["--conversation", "c1", "--model", "gemini-4-carbon-medium", "--mode", "accept-edits"]));
         assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "opus" })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits"]));
+        assert_eq!(hosted_args(&json!({ "conversation": "c1", "model": "gemini-4-neon-medium", "trustAll": true })), v(&["--conversation", "c1", "--model", "gemini-4-neon-medium", "--mode", "accept-edits", "--dangerously-skip-permissions"]));
         assert_eq!(create_args(&json!({ "prompt": "p", "model": "gemini-4-neon-medium" })), v(&["-p", "p", "--output-format", "json", "--model", "gemini-4-neon-medium"]));
         assert!(is_model("gemini-4-neon-xhigh") && !is_model("gemini-4-carbon-xhigh") && !is_model("opus"));
         assert!(is_hosted_command_line("/opt/homebrew/Caskroom/antigravity-cli/1.6.0/antigravity --conversation c1 --model m"));
