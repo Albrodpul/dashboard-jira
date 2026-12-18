@@ -199,6 +199,7 @@ pub struct Session {
     pub last_input: i64,
     pub restart_due: Option<Instant>,
     pub started_ms: i64,
+    pub last_output_ms: i64,
     pub agent: &'static str,
 }
 
@@ -230,6 +231,7 @@ impl Session {
             last_input: 0,
             restart_due: None,
             started_ms: 0,
+            last_output_ms: 0,
             agent: crate::agents::claude::ID,
         }
     }
@@ -610,6 +612,7 @@ fn on_output(conversation: &str, generation: u64, data: &str) {
     if s.generation != generation {
         return;
     }
+    s.last_output_ms = crate::core::time::now_ms();
     s.buffer.push_str(data);
     s.total += data.len();
     if s.buffer.len() > BUFFER_BYTES {
@@ -706,6 +709,7 @@ fn summary() -> Value {
                 }
                 o.insert("restarts".into(), json!(s.map(|s| s.restarts).unwrap_or(0)));
                 o.insert("viewers".into(), json!(s.map(|s| s.clients.len()).unwrap_or(0)));
+                o.insert("lastOutputMs".into(), json!(s.map(|s| s.last_output_ms).unwrap_or(0)));
                 o.insert("waitingForVsCode".into(), Value::Bool(truthy(e.get("waitingForVsCode"))));
                 Value::Object(o)
             })

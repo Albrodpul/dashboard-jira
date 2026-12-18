@@ -10,6 +10,12 @@ fn log(message: &str) {
     crate::core::logfile::append_log(&crate::core::data::DATA_DIR.join("host.log"), &format!("[{}] {message}\n", crate::core::time::now()));
 }
 
+const QUIET_OUTPUT_MS: i64 = 120_000;
+
+pub fn silent_for(hosted: &Value, now: i64, ms: i64) -> bool {
+    hosted.get("lastOutputMs").and_then(Value::as_i64).is_none_or(|t| now - t >= ms)
+}
+
 pub fn host_is_behind(host_build: Option<&str>) -> bool {
     let Some(current) = crate::sessions::host::binary_build() else { return false };
     host_build != Some(current.as_str())
@@ -30,8 +36,10 @@ pub fn refresh_host_when_quiet() {
     }
     let s = crate::server::state::state();
     let live: HashMap<String, &Value> = s.get("sessions").and_then(|x| x.get("list")).and_then(|l| l.as_array()).into_iter().flatten().map(|x| (x.get("conversation").and_then(|c| c.as_str()).unwrap_or("").to_string(), x)).collect();
+    let now = crate::core::time::now_ms();
     let quiet = hosted.iter().filter(|h| truthy(h.get("running"))).all(|h| match live.get(h.get("conversation").and_then(|c| c.as_str()).unwrap_or("")) {
         None => true,
+        Some(l) if l.get("status").is_none_or(Value::is_null) && truthy(l.get("agent")) => silent_for(h, now, QUIET_OUTPUT_MS),
         Some(l) => l.get("status").and_then(|x| x.as_str()) == Some("idle") && !truthy(l.get("background")),
     });
     let asking = s.get("permissions").and_then(|p| p.get("pending")).and_then(|p| p.as_array()).is_some_and(|p| !p.is_empty());
@@ -59,5 +67,13 @@ mod tests {
         assert!(!host_is_behind(Some(&current)));
         assert!(host_is_behind(Some("0-0")));
         assert!(host_is_behind(None));
+    }
+
+    #[test]
+    fn a_session_without_busy_state_counts_as_quiet_after_two_silent_minutes() {
+        let now = 1_000_000;
+        assert!(silent_for(&serde_json::json!({ "lastOutputMs": now - 130_000 }), now, QUIET_OUTPUT_MS));
+        assert!(!silent_for(&serde_json::json!({ "lastOutputMs": now - 5_000 }), now, QUIET_OUTPUT_MS));
+        assert!(silent_for(&serde_json::json!({}), now, QUIET_OUTPUT_MS));
     }
 }
