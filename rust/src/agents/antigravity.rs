@@ -99,10 +99,14 @@ fn runs(pid: u32, conversation: &str) -> bool {
 pub fn live_entries() -> Option<Vec<Value>> {
     let mut out = Vec::new();
     for e in crate::sessions::host::read_config() {
-        if e.get("agent").and_then(Value::as_str) != Some(ID) {
+        let conversation = text(&e, "conversation");
+        let agent = match e.get("agent").and_then(Value::as_str) {
+            Some(a) => Some(a.to_string()),
+            None => crate::agents::index::recorded(&conversation).and_then(|r| r.get("agent").and_then(Value::as_str).map(str::to_string)),
+        };
+        if agent.as_deref() != Some(ID) {
             continue;
         }
-        let conversation = text(&e, "conversation");
         let Some(pid) = e.get("pid").and_then(Value::as_u64).filter(|p| *p > 0) else { continue };
         let Some(started) = e.get("startedMs").and_then(Value::as_f64) else { continue };
         if conversation.is_empty() || !runs(pid as u32, &conversation) {
@@ -117,7 +121,7 @@ pub fn live_entries() -> Option<Vec<Value>> {
             "background": false,
             "statusSinceMs": null,
             "agent": ID,
-            "model": e.get("model").cloned().unwrap_or(Value::Null),
+            "model": e.get("model").filter(|m| m.is_string()).cloned().or_else(|| crate::agents::index::recorded(&conversation).and_then(|r| r.get("model").cloned())).unwrap_or(Value::Null),
         }));
     }
     Some(out)
