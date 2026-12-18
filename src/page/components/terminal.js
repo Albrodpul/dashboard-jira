@@ -181,7 +181,7 @@ function autoGrow(input) {
 function createPanel(conversation, name, onClose) {
   const screen = h("div", { class: "term-screen" });
   const status = h("span", { class: "meta term-status", text: t("Conectando…") });
-  const dot = h("span", { class: "dot", "aria-hidden": "true" });
+  const dot = h("span", { class: "dot", role: "img" });
   const activity = h("span", { class: "term-activity" });
   const adjust = h("button", { class: "btn subtle term-adjust", type: "button", hidden: true, text: t("Ajustar a esta pantalla"), title: t("Otro dispositivo tiene la sesión a su tamaño. Pulsa para ponerla al de esta pantalla.") });
   const input = h("textarea", { class: "term-input", rows: "1", placeholder: t("Escribe aquí y pulsa Enviar"), "aria-label": t("Escribir a {name}", { name }) });
@@ -213,8 +213,10 @@ function createPanel(conversation, name, onClose) {
   const panel = { root, conversation, ws: null, term: null, fit: null, closed: false, pending: [], pendingBytes: 0, overflowed: false, replaying: false };
   panel.paintActivity = () => {
     const [cls, text] = activityOf(conversation);
-    dot.className = `dot ${cls}`;
-    activity.textContent = text;
+    dot.className = cls === "busy" ? "talk-spin" : `dot ${cls}`;
+    dot.title = text;
+    dot.setAttribute("aria-label", text);
+    activity.textContent = cls === "busy" || cls === "on" ? "" : text;
   };
   panel.paintActivity();
   input.addEventListener("input", () => autoGrow(input));
