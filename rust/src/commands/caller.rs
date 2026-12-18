@@ -26,7 +26,16 @@ pub fn who_calls(env: Option<&HashMap<String, String>>) -> Option<Value> {
         None => std::env::var(key).unwrap_or_default(),
     };
     let claude = read("CLAUDE_CODE_SESSION_ID");
-    let raw = if claude.trim().is_empty() { read("TOWER_SESSION_ID") } else { claude };
+    let tower = read("TOWER_SESSION_ID");
+    let raw = if !claude.trim().is_empty() {
+        claude
+    } else if !tower.trim().is_empty() {
+        tower
+    } else if env.is_none() {
+        hosted_ancestor().unwrap_or_default()
+    } else {
+        String::new()
+    };
     let conversation = raw.trim().to_string();
     if conversation.is_empty() {
         return None;
@@ -64,6 +73,29 @@ pub fn who_calls(env: Option<&HashMap<String, String>>) -> Option<Value> {
     Some(json!({ "conversation": conversation, "roles": roles, "area": area.unwrap_or(Value::Null), "name": name }))
 }
 
+static HOSTED_CONVERSATION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"--conversation[= ]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})").unwrap());
+
+pub fn conversation_in_ancestors(all: &[crate::core::platform::Process], start: u32) -> Option<String> {
+    let mut pid = start;
+    for _ in 0..12 {
+        let p = all.iter().find(|p| p.pid == pid)?;
+        if crate::agents::antigravity::is_hosted_command_line(&p.command)
+            && let Some(m) = HOSTED_CONVERSATION.captures(&p.command)
+        {
+            return Some(m[1].to_string());
+        }
+        if p.ppid == 0 || p.ppid == pid {
+            return None;
+        }
+        pid = p.ppid;
+    }
+    None
+}
+
+fn hosted_ancestor() -> Option<String> {
+    conversation_in_ancestors(&crate::core::platform::processes(), std::process::id())
+}
+
 pub fn has_role(who: Option<&Value>, wanted: &[&str]) -> bool {
     who.and_then(|w| w.get("roles")).and_then(Value::as_array).is_some_and(|roles| roles.iter().any(|x| x.get("role").and_then(Value::as_str).is_some_and(|r| wanted.contains(&r))))
 }
@@ -99,6 +131,21 @@ mod tests {
         assert!(text.starts_with("Rechazado: «board.js approve-chat» solo se acepta desde la orquestadora o la sesión de reporte, y lo pide «Pagos»."));
         assert!(refuse("hold add", &["orchestrator"], None, None).contains("falta CLAUDE_CODE_SESSION_ID"));
         assert!(refuse("tidy-start", &["orchestrator"], None, Some("o otra")).contains("la orquestadora (o otra), y no"));
+    }
+
+    #[test]
+    fn a_gemini_session_is_known_by_the_agy_process_it_runs_under() {
+        use crate::core::platform::Process;
+        let p = |pid, ppid, command: &str| Process { pid, ppid, name: String::new(), command: command.into() };
+        let all = vec![
+            p(1, 0, "launchd"),
+            p(10, 1, "/opt/homebrew/bin/agy --conversation c4d4bf58-6fcd-4bd7-800b-7dba2837a367 --model gemini-4-neon-medium --mode accept-edits"),
+            p(20, 10, "/bin/zsh -c node scripts/board.js tell x y"),
+            p(30, 20, "node scripts/board.js tell x y"),
+            p(40, 1, "/bin/zsh"),
+        ];
+        assert_eq!(conversation_in_ancestors(&all, 30).as_deref(), Some("c4d4bf58-6fcd-4bd7-800b-7dba2837a367"));
+        assert_eq!(conversation_in_ancestors(&all, 40), None);
     }
 
     #[test]
