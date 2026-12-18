@@ -710,6 +710,9 @@ fn summary() -> Value {
                 o.insert("restarts".into(), json!(s.map(|s| s.restarts).unwrap_or(0)));
                 o.insert("viewers".into(), json!(s.map(|s| s.clients.len()).unwrap_or(0)));
                 o.insert("lastOutputMs".into(), json!(s.map(|s| s.last_output_ms).unwrap_or(0)));
+                if let Some(a) = s.filter(|s| s.agent == crate::agents::antigravity::ID).and_then(|s| s.term.as_ref()).and_then(|t| agy_activity(&screen_lines(t))) {
+                    o.insert("activity".into(), json!(a));
+                }
                 o.insert("waitingForVsCode".into(), Value::Bool(truthy(e.get("waitingForVsCode"))));
                 Value::Object(o)
             })
@@ -1150,6 +1153,18 @@ pub fn prompt_on_screen(lines: &[String]) -> Option<NativePrompt> {
     Some(NativePrompt { question: SPACES.replace_all(last.as_str(), " ").to_string(), text })
 }
 
+pub fn agy_activity(lines: &[String]) -> Option<&'static str> {
+    let footer = lines.iter().rev().find(|l| !l.trim().is_empty())?;
+    if footer.contains("? for shortcuts") {
+        return Some("idle");
+    }
+    if !footer.contains("esc to cancel") {
+        return None;
+    }
+    let asking = lines.iter().any(|l| l.contains("Requesting permission") || l.contains("Navigate ·") || l.contains("↑/↓ Navigate"));
+    Some(if asking { "asking" } else { "busy" })
+}
+
 pub fn question_on_screen(lines: &[String]) -> Option<String> {
     let rows: Vec<String> = lines.iter().map(|l| BOX_SIDES.replace_all(l, " ").trim().to_string()).collect();
     let footer = rows.iter().rposition(|r| SELECT_FOOTER.is_match(r) && FOOTER.is_match(r))?;
@@ -1580,6 +1595,14 @@ mod tests {
         let mut s = Term::new(100, 40);
         s.feed(&format!("{FULLSCREEN}{}{}", rows(1, &strs(&["⏺ El cuadro decía «Do you want to proceed?» con:", "  1. Yes", "  2. No"])), input_box(36)));
         assert_eq!(s.prompt(), None);
+    }
+
+    #[test]
+    fn the_footer_of_antigravity_tells_whether_it_works_waits_or_asks() {
+        assert_eq!(agy_activity(&strs(&["> hola", "", "? for shortcuts        accept-edits · Gemini 4 Neon · medium", ""])), Some("idle"));
+        assert_eq!(agy_activity(&strs(&["4/5 steps · Running command...", "esc to cancel        accept-edits · Gemini 4 Neon · medium"])), Some("busy"));
+        assert_eq!(agy_activity(&strs(&["Requesting permission for:", "Run this command?", "> 1. Yes, run command", "  ↑/↓ Navigate · tab Amend", "esc to cancel     accept-edits · Gemini 4 Neon · medium"])), Some("asking"));
+        assert_eq!(agy_activity(&strs(&["Antigravity CLI 1.6.0"])), None);
     }
 
     #[test]

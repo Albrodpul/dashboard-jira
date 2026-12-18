@@ -168,7 +168,7 @@ const ACTIVITY = { busy: ["busy", t("Trabajando")], idle: ["on", t("Esperando")]
 function activityOf(conversation) {
   const live = ((state.sessions && state.sessions.list) || []).find((x) => x.conversation === conversation);
   if (!live) return ["", t("Dormida")];
-  if (live.agent && !live.status) return ["on", t("Abierta")];
+  if (live.agent && !live.status) return live.activity === "busy" ? ["busy", t("Trabajando")] : live.activity === "asking" ? ["bad", t("Espera tu respuesta")] : live.activity === "idle" ? ["on", t("Esperando")] : ["on", t("Abierta")];
   if (live.status === "idle" && live.background) return ["on", t("Esperando · con proceso de fondo")];
   return ACTIVITY[live.status] || ["bad", live.status ? t("Estado «{status}»", { status: live.status }) : t("Abierta")];
 }

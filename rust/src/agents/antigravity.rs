@@ -98,6 +98,13 @@ fn runs(pid: u32, conversation: &str) -> bool {
 
 pub fn live_entries() -> Option<Vec<Value>> {
     let mut out = Vec::new();
+    let activity: std::collections::HashMap<String, Value> = crate::sessions::host::host_request("GET", "/sessions", None)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|h| Some((h.get("conversation")?.as_str()?.to_string(), h.get("activity")?.clone())))
+        .collect();
     for e in crate::sessions::host::read_config() {
         let conversation = text(&e, "conversation");
         let agent = match e.get("agent").and_then(Value::as_str) {
@@ -121,6 +128,7 @@ pub fn live_entries() -> Option<Vec<Value>> {
             "background": false,
             "statusSinceMs": null,
             "agent": ID,
+            "activity": activity.get(&conversation).cloned().unwrap_or(Value::Null),
             "model": e.get("model").filter(|m| m.is_string()).cloned().or_else(|| crate::agents::index::recorded(&conversation).and_then(|r| r.get("model").cloned())).unwrap_or(Value::Null),
         }));
     }

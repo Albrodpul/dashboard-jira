@@ -39,7 +39,10 @@ pub fn refresh_host_when_quiet() {
     let now = crate::core::time::now_ms();
     let quiet = hosted.iter().filter(|h| truthy(h.get("running"))).all(|h| match live.get(h.get("conversation").and_then(|c| c.as_str()).unwrap_or("")) {
         None => true,
-        Some(l) if l.get("status").is_none_or(Value::is_null) && truthy(l.get("agent")) => silent_for(h, now, QUIET_OUTPUT_MS),
+        Some(l) if l.get("status").is_none_or(Value::is_null) && truthy(l.get("agent")) => match l.get("activity").and_then(Value::as_str) {
+            Some(a) => a == "idle",
+            None => silent_for(h, now, QUIET_OUTPUT_MS),
+        },
         Some(l) => l.get("status").and_then(|x| x.as_str()) == Some("idle") && !truthy(l.get("background")),
     });
     let asking = s.get("permissions").and_then(|p| p.get("pending")).and_then(|p| p.as_array()).is_some_and(|p| !p.is_empty());

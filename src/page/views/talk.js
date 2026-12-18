@@ -143,7 +143,7 @@ function talkActivity(conversation) {
   if (!conversation) return ["", t("Sin registrar")];
   const live = ((state.sessions && state.sessions.list) || []).find((x) => x.conversation === conversation);
   if (live && live.status === "idle" && live.background) return ["on", t("Esperando · con proceso de fondo")];
-  if (live && live.agent && !live.status) return ["on", t("Abierta")];
+  if (live && live.agent && !live.status) return live.activity === "busy" ? ["busy", t("Trabajando")] : live.activity === "asking" ? ["bad", t("Espera tu respuesta")] : live.activity === "idle" ? ["on", t("Esperando")] : ["on", t("Abierta")];
   if (live) return TALK_STATES[live.status] || ["bad", live.status ? t("Estado «{status}»", { status: live.status }) : t("Abierta")];
   const hosted = (state.hosted || []).some((x) => x.conversation === conversation && !x.waitingForVsCode);
   return ["", hosted ? t("Dormida") : t("Fuera del tablero")];

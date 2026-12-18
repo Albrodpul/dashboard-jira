@@ -518,6 +518,7 @@ fn other_agent_live(e: &Value) -> Option<Value> {
         "doing": null,
         "title": null,
         "agent": e.get("agent").cloned().unwrap_or(Value::Null),
+        "activity": e.get("activity").cloned().unwrap_or(Value::Null),
         "model": e.get("model").cloned().unwrap_or(Value::Null),
     }))
 }
