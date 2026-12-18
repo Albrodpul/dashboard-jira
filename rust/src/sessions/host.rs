@@ -522,6 +522,7 @@ fn spawn(entry: &Value, notify: bool) -> bool {
         cmd.env(k, v);
     }
     cmd.env("TOWER_HOSTED", "1");
+    cmd.env("TOWER_SESSION_ID", &conversation);
     cmd.env("TERM", "xterm-256color");
     let mut child = match pair.slave.spawn_command(cmd) {
         Ok(c) => c,

@@ -21,10 +21,12 @@ fn same_conversation(v: Option<&Value>, conversation: &str) -> bool {
 }
 
 pub fn who_calls(env: Option<&HashMap<String, String>>) -> Option<Value> {
-    let raw = match env {
-        Some(map) => map.get("CLAUDE_CODE_SESSION_ID").cloned().unwrap_or_default(),
-        None => std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default(),
+    let read = |key: &str| match env {
+        Some(map) => map.get(key).cloned().unwrap_or_default(),
+        None => std::env::var(key).unwrap_or_default(),
     };
+    let claude = read("CLAUDE_CODE_SESSION_ID");
+    let raw = if claude.trim().is_empty() { read("TOWER_SESSION_ID") } else { claude };
     let conversation = raw.trim().to_string();
     if conversation.is_empty() {
         return None;

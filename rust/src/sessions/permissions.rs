@@ -46,7 +46,7 @@ static ATLASSIAN_WRITE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ATLASSIAN_REST: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)https?://[\w.-]*(atlassian\.net|atlassian\.com|jira\.com)\b"));
 static HTTP_WRITE: LazyLock<Regex> = LazyLock::new(|| re(r#"(?i)\s(-X\s*|--request[= ])["']?(POST|PUT|PATCH|DELETE)\b|\s(-d|--data[\w-]*|--json|-F|--form|-T|--upload-file)(\s|=)|-Method\s+["']?(Post|Put|Patch|Delete)\b"#));
-static SESSION_ID_SPOOF: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(^|[\s;&|(])(export\s+|env\s+|set\s+|\$env:)?CLAUDE_CODE_SESSION_ID\s*="));
+static SESSION_ID_SPOOF: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(^|[\s;&|(])(export\s+|env\s+|set\s+|\$env:)?(CLAUDE_CODE|TOWER)_SESSION_ID\s*="));
 static DEV_LOGIN_GREP: LazyLock<Regex> = LazyLock::new(|| {
     re(r#"^\s*grep\s+(?:(?:-E|-m\s?1|--max-count=1|-Em1|-m1E)\s+)*(?:'\^DEV_LOGIN_CODE='|"\^DEV_LOGIN_CODE="|\^DEV_LOGIN_CODE=)\s+(?:'(?:[\w.~/-]*/)?super-app/\.env'|"(?:[\w.~/-]*/)?super-app/\.env"|(?:[\w.~/-]*/)?super-app/\.env)\s*$"#)
 });

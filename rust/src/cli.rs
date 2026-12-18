@@ -67,6 +67,7 @@ pub fn command(name: &str) -> Option<Command> {
         "hold" => holds::hold,
         "delivery" => delivery::delivery,
         "send" => relay::send,
+        "tell" => relay::tell,
         "relays" => relay::relays,
         "tg" => relay::tg,
         _ => return None,
