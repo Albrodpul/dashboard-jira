@@ -165,18 +165,19 @@ export function renderTalk(root) {
   renderTalkMain(main, others);
 }
 
-function withAgent(conversation, what) {
+function stateLine(conversation, dot, activity) {
   const gemini = geminiOf(conversation);
   const label = gemini ? geminiLabel(gemini.model) : claudeLabelOf(conversation);
-  return label ? `${what} · ${label}` : what;
+  const mark = dot === "busy" ? "talk-spin" : dot === "on" ? "talk-live" : "";
+  if (!mark) return h("span", { class: "talk-item-state", text: label ? `${activity} · ${label}` : activity });
+  return h("span", { class: "talk-item-state", title: activity }, [h("span", { class: mark, role: "img", "aria-label": activity }), h("span", { text: label || activity })]);
 }
 
 function talkItem([k, label, conversation], kept, onPick) {
   const [dot, activity] = talkActivity(conversation);
-  const what = withAgent(conversation, activity);
   return h("button", { type: "button", class: "talk-item", "aria-current": k === talkTo ? "true" : "false", onclick: () => onPick(k) }, [
     sessionNutria(TALK_NAMES[k] || label, dot),
-    h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name" }, [label, mixed() && (FIXED_TALK.includes(k) || kept.has(k)) ? pin() : null]), h("span", { class: "talk-item-state", text: what })]),
+    h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name" }, [label, mixed() && (FIXED_TALK.includes(k) || kept.has(k)) ? pin() : null]), stateLine(conversation, dot, activity)]),
   ]);
 }
 
@@ -215,7 +216,7 @@ function renderTalkMain(root, others) {
   const [dot, what] = talkActivity(current[2]);
   const pick = h("button", { type: "button", class: "chat-pick", "aria-expanded": String(pickerOpen), "aria-label": t("Qué sesión ver"), onclick: () => { if (pickerOpen) closePicker(); else pickerOpen = true; render(); } }, [
     sessionNutria(TALK_NAMES[current[0]] || current[1], dot),
-    h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name", text: current[1] }), h("span", { class: "talk-item-state", text: withAgent(current[2], what) })]),
+    h("span", { class: "talk-item-text" }, [h("span", { class: "talk-item-name", text: current[1] }), stateLine(current[2], dot, what)]),
     h("span", { class: "chat-pick-chev", "aria-hidden": "true", text: pickerOpen ? "▴" : "▾" }),
   ]);
   const newButton = h("button", { type: "button", class: "btn chat-new", text: t("+ Nueva"), onclick: (e) => newTalkSession(e.currentTarget) });
