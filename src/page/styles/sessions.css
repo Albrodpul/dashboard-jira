@@ -5,6 +5,7 @@
 .ns-form { display: flex; flex-direction: column; gap: 10px; margin: 0; }
 .ns-form input, .ns-form select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; width: 100%; box-sizing: border-box; flex: none; height: auto; min-height: 36px; }
 .ns-field { display: flex; flex-direction: column; gap: 4px; }
+.ns-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ns-note { margin: 0; }
 .ns-form .actions { display: flex; justify-content: flex-end; gap: 8px; }
 .epic-chip { font-size: 12px; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

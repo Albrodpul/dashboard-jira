@@ -18,7 +18,7 @@ export function createSession(name, epic, btn, choice) {
     btn.disabled = true;
     btn.textContent = t("Creando…");
   }
-  const agent = choice && choice.agent ? { agent: choice.agent, model: choice.model } : {};
+  const agent = (choice && choice.fields) || {};
   return requestOrFail("/api/new-session", { title: clean, epicKey: epic ? epic.key : undefined, epicName: epic ? epic.name : undefined, project: currentProject() || undefined, ...agent })
     .then((d) => {
       created = d.area;

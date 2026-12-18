@@ -210,7 +210,7 @@ export default {
   "Agente": "Agent",
   "{label} (de serie)": "{label} (default)",
   "Crear": "Create",
-  "Gemini va con Antigravity CLI en este ordenador. Su modelo se elige ahora y no se cambia después.": "Gemini runs with Antigravity CLI on this computer. Its model is chosen now and can't be changed later.",
+  "Gemini va con Antigravity CLI en este ordenador; su modelo no se cambia después. En Claude, modelo y esfuerzo se pueden cambiar luego desde el chat.": "Gemini runs with Antigravity CLI on this computer; its model can't be changed later. For Claude, model and effort can be changed later from the chat.",
   "No se pudo crear la sesión: {error}": "Couldn't create the session: {error}",
   "Sesión de Gemini (Antigravity CLI). El modelo se elige al crearla.": "Gemini session (Antigravity CLI). The model is chosen when it is created.",
 };

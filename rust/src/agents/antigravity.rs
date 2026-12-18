@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 pub const ID: &str = "antigravity";
 pub const NAME: &str = "Antigravity CLI";
 pub const DEFAULT_MODEL: &str = "gemini-4-neon-medium";
-pub const MODELS: [&str; 7] = ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high"];
+pub const MODELS: [&str; 11] = ["gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh"];
 pub const MODE: &str = "accept-edits";
 pub static ENV_VARIABLES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(CLAUDE_CODE_|CLAUDECODE|CLAUDE_PID|CLAUDE_ENV_FILE|CLAUDE_AGENT_SDK|CLAUDE_EFFORT|AI_AGENT|ELECTRON_RUN_AS_NODE|MCP_TIMEOUT)").unwrap());
 static UUID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").unwrap());

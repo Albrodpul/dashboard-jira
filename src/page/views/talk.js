@@ -124,7 +124,7 @@ async function newTalkSession(b) {
   const name = choice.name;
   b.disabled = true;
   b.textContent = t("Creando…");
-  requestOrFail("/api/new-session", { title: name.trim(), project: project || undefined, ...(choice.agent ? { agent: choice.agent, model: choice.model } : {}) })
+  requestOrFail("/api/new-session", { title: name.trim(), project: project || undefined, ...(choice.fields || {}) })
     .then((d) => {
       if (d.conversation) {
         justCreated.add(d.conversation);

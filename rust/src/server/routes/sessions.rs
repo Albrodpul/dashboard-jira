@@ -256,6 +256,14 @@ pub fn handle_new_session(input: &Value) -> Res {
     if gemini && !antigravity::is_model(model) {
         return error_res(400, &format!("modelo de Gemini no válido: {model}"));
     }
+    let claude_model = if gemini { None } else { input.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()) };
+    let claude_effort = if gemini { None } else { input.get("effort").and_then(Value::as_str).filter(|e| !e.is_empty()) };
+    if let Some(m) = claude_model.filter(|m| !crate::sessions::profiles::MODELS.contains(m)) {
+        return error_res(400, &format!("modelo no válido: {m}"));
+    }
+    if let Some(e) = claude_effort.filter(|e| !crate::sessions::profiles::EFFORTS.contains(e)) {
+        return error_res(400, &format!("esfuerzo no válido: {e}"));
+    }
     let key = format!("{}|{}", project.id, title_key(&clean));
     {
         let mut creating = CREATING.lock().unwrap_or_else(|p| p.into_inner());
@@ -275,6 +283,11 @@ pub fn handle_new_session(input: &Value) -> Res {
         };
     }
     let created = create_conversation(&clean, project.root.as_deref());
+    if let Some(id) = created.as_deref()
+        && (claude_model.is_some() || claude_effort.is_some())
+    {
+        let _ = crate::sessions::profiles::set_override(id, claude_model, claude_effort);
+    }
     link_new(&clean, input.get("epicKey"), input.get("epicName"), created, &project, None)
 }
 
