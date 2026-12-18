@@ -28,6 +28,13 @@ export function geminiOf(conversation) {
   return found && found.agent === GEMINI ? { model: found.model || "" } : null;
 }
 
+export function claudeLabelOf(conversation) {
+  const p = (state.convProfiles || {})[conversation];
+  if (!p || !p.model) return "";
+  const m = MODELS.find((x) => x.id === String(p.model).replace(/^claude-/, "").split("-")[0]);
+  return `${m ? m.label : p.model}${p.effort ? ` · ${EFFORTS[p.effort] || p.effort}` : ""}`;
+}
+
 function claudeDefaults() {
   const p = (state.sessionProfiles || {}).area || {};
   const model = String(p.model || "opus").replace(/^claude-/, "").split("-")[0];

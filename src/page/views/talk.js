@@ -3,7 +3,7 @@ import { sessionNutria } from "../components/nutria.js";
 import { state, h, button, toast, requestOrFail, render, refresh, empty, switchView } from "../lib/base.js";
 import { currentProject, mixedProjects as mixed, projectName } from "../components/project-filter.js";
 import { t } from "../lib/i18n.js";
-import { askNewSession, geminiLabel, geminiOf } from "../components/new-session.js";
+import { askNewSession, claudeLabelOf, geminiLabel, geminiOf } from "../components/new-session.js";
 
 let talkTo = "board";
 try {
@@ -167,7 +167,8 @@ export function renderTalk(root) {
 
 function withAgent(conversation, what) {
   const gemini = geminiOf(conversation);
-  return gemini ? `${what} · ${geminiLabel(gemini.model)}` : what;
+  const label = gemini ? geminiLabel(gemini.model) : claudeLabelOf(conversation);
+  return label ? `${what} · ${label}` : what;
 }
 
 function talkItem([k, label, conversation], kept, onPick) {
