@@ -1155,11 +1155,12 @@ pub fn prompt_on_screen(lines: &[String]) -> Option<NativePrompt> {
 }
 
 pub fn agy_activity(lines: &[String]) -> Option<&'static str> {
-    let footer = lines.iter().rev().find(|l| !l.trim().is_empty())?;
-    if footer.contains("? for shortcuts") {
+    let footer: Vec<&String> = lines.iter().rev().filter(|l| !l.trim().is_empty()).take(4).collect();
+    let has = |needle: &str| footer.iter().any(|l| l.contains(needle));
+    if has("esc to cancel") {
+    } else if has("? for shortcuts") {
         return Some("idle");
-    }
-    if !footer.contains("esc to cancel") {
+    } else {
         return None;
     }
     let asking = lines.iter().any(|l| l.contains("Requesting permission") || l.contains("Navigate ·") || l.contains("↑/↓ Navigate"));
@@ -1603,6 +1604,7 @@ mod tests {
         assert_eq!(agy_activity(&strs(&["> hola", "", "? for shortcuts        accept-edits · Gemini 4 Neon · medium", ""])), Some("idle"));
         assert_eq!(agy_activity(&strs(&["4/5 steps · Running command...", "esc to cancel        accept-edits · Gemini 4 Neon · medium"])), Some("busy"));
         assert_eq!(agy_activity(&strs(&["Requesting permission for:", "Run this command?", "> 1. Yes, run command", "  ↑/↓ Navigate · tab Amend", "esc to cancel     accept-edits · Gemini 4 Neon · medium"])), Some("asking"));
+        assert_eq!(agy_activity(&strs(&["  ○ Verificar producción", ">", "                accept-edits · Gemini 4 Neon · medium", "esc to cancel", ""])), Some("busy"));
         assert_eq!(agy_activity(&strs(&["Antigravity CLI 1.6.0"])), None);
     }
 

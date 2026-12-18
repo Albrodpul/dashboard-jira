@@ -30,7 +30,7 @@ fn setup() -> std::sync::MutexGuard<'static, ()> {
 fn cli(conversation: Option<&str>, args: &[&str]) -> Out {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tower"));
     command.args(args);
-    for k in ["JIRA_SITE", "JIRA_EMAIL", "JIRA_TOKEN", "SENTRY_TOKEN", "CLAUDE_CODE_SESSION_ID"] {
+    for k in ["JIRA_SITE", "JIRA_EMAIL", "JIRA_TOKEN", "SENTRY_TOKEN", "CLAUDE_CODE_SESSION_ID", "TOWER_SESSION_ID"] {
         command.env_remove(k);
     }
     if let Some(c) = conversation {
