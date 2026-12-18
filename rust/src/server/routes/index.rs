@@ -390,6 +390,14 @@ fn session_profile(input: &Value) -> Res {
         let live = list.as_array().and_then(|l| l.iter().find(|x| str_of(x, "conversation") == conversation && is_true(x, "running")).cloned());
         let Some(live) = live else { return Ok(json!({ "profile": profile, "restarted": false })) };
         host::host_request("POST", "/stop", Some(&json!({ "conversation": conversation })))?;
+        for _ in 0..80 {
+            let list = host::host_request("GET", "/sessions", None).unwrap_or(json!([]));
+            if !list.as_array().is_some_and(|l| l.iter().any(|x| str_of(x, "conversation") == conversation && is_true(x, "running"))) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1000));
         let name = if is_true(&live, "name") { live.get("name") } else { input.get("name") };
         host::host_request("POST", "/start", Some(&start_body(&conversation, name)))?;
         Ok(json!({ "profile": profile, "restarted": true }))
