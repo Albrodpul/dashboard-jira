@@ -87,11 +87,27 @@ function profileControls(conversation, name) {
   paint();
   repaint = paint;
   const box = h("span", { class: "term-profiles" }, [model, effort]);
+  const wrap = h("span", { class: "term-profile-wrap" }, [chip, box]);
+  const close = () => {
+    box.classList.remove("open");
+    chip.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", escape, true);
+  };
+  const outside = (e) => {
+    if (!wrap.contains(e.target)) close();
+  };
+  const escape = (e) => {
+    if (e.key === "Escape") close();
+  };
   chip.addEventListener("click", () => {
-    const open = box.classList.toggle("open");
-    chip.setAttribute("aria-expanded", String(open));
+    if (box.classList.contains("open")) return close();
+    box.classList.add("open");
+    chip.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape, true);
   });
-  return h("span", { class: "term-profile-wrap" }, [chip, box]);
+  return wrap;
 }
 
 const ACTIVITY = { busy: ["busy", t("Trabajando")], idle: ["on", t("Esperando")] };
