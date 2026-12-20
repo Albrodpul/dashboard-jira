@@ -151,8 +151,24 @@ pub fn notice_reporter_with(session: Option<&str>, wake: &dyn Fn(&str) -> bool) 
     Some(ok)
 }
 
+fn role_notice_delivered_lately(d: &crate::core::data::Doc, role: &str) -> bool {
+    d.get("deliveries").and_then(Value::as_array).is_some_and(|all| {
+        all.iter().any(|r| {
+            r.get("kind").and_then(Value::as_str) == Some("role")
+                && r.get("role").and_then(Value::as_str) == Some(role)
+                && r.get("at").and_then(Value::as_str).and_then(crate::core::time::parse).is_some_and(|at| now_ms() - at < NOTICE_GAP_MS)
+        })
+    })
+}
+
 pub fn claim_orchestrator_notice() -> bool {
-    claim("orchestratorNoticeAt")
+    mutate(|d| {
+        if recent(d, "orchestratorNoticeAt") || role_notice_delivered_lately(d, "orchestrator") {
+            return false;
+        }
+        d.insert("orchestratorNoticeAt".to_string(), Value::String(now()));
+        true
+    })
 }
 
 fn local_day(ms: i64) -> String {
@@ -423,6 +439,20 @@ mod tests {
         });
         assert!(claim_orchestrator_notice());
         assert!(!claim_orchestrator_notice());
+    }
+
+    #[test]
+    fn a_startup_notice_queued_over_the_weekend_and_delivered_on_monday_is_not_sent_again_when_the_session_starts() {
+        let _g = crate::testkit::fresh();
+        mutate(|d| {
+            d.insert("orchestratorNoticeAt".to_string(), Value::String("2026-12-20T12:58:42.000Z".into()));
+            d.insert("deliveries".to_string(), serde_json::json!([{ "id": "E1", "kind": "role", "role": "orchestrator", "at": now(), "status": "confirmed" }]));
+        });
+        assert!(!claim_orchestrator_notice());
+        mutate(|d| {
+            d.insert("deliveries".to_string(), serde_json::json!([{ "id": "E1", "kind": "role", "role": "reporter", "at": now(), "status": "confirmed" }]));
+        });
+        assert!(claim_orchestrator_notice());
     }
 
     #[test]
