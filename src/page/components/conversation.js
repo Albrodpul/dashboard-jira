@@ -296,7 +296,7 @@ export function conversationView(conversation, opts = {}) {
 
   const paintPending = (force) => {
     const { perms, stuck, ask } = pendingFor(state, conversation, items);
-    const key = JSON.stringify([perms.map((p) => p.id), stuck && [stuck.kind, stuck.text], ask && ask.id, [...answered.keys()]]);
+    const key = JSON.stringify([perms.map((p) => p.id), stuck && stuck.kind, ask ? ask.id : stuck && stuck.text, [...answered.keys()]]);
     if (!force && key === pendingKey) return;
     pendingKey = key;
     const cards = perms.map(permCard);
