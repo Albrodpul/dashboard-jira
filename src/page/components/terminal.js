@@ -654,6 +654,7 @@ export function livePanel(conversation, name) {
     fitInline(p);
     p.catchUp();
     if (p.checkFit) p.checkFit();
+    if (entering && p.conv) p.conv.pinBottom();
     if (entering) setTimeout(() => p.claim("entrar"), 150);
   });
   return p.root;
