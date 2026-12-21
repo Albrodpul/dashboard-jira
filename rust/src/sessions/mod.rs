@@ -1,4 +1,5 @@
 pub mod autosleep;
+pub mod conversation;
 pub mod deliver;
 pub mod host;
 pub mod hostfresh;

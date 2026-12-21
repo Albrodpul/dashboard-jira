@@ -627,6 +627,16 @@ fn serve_state(req: &Req) -> Res {
     Res { code: 200, headers: Vec::new(), body: body.into_bytes() }.with_header("content-type", "application/json").with_header("cache-control", "no-store").with_header("x-state-hash", &hash)
 }
 
+fn serve_conversation(req: &Req) -> Res {
+    use crate::sessions::conversation;
+    let id = req.query("conversation").unwrap_or("");
+    if !CONVERSATION_RE.is_match(id) {
+        return error_res(400, "conversación no válida");
+    }
+    let limit = req.query("limit").and_then(|l| l.trim().parse::<usize>().ok()).filter(|l| *l > 0).unwrap_or(conversation::DEFAULT_LIMIT).min(conversation::MAX_LIMIT);
+    serve_json(&conversation::of_conversation(id, limit))
+}
+
 pub fn handle_get(req: &Req) -> Option<Res> {
     let url = req.url.as_str();
     let res = match url {
@@ -690,6 +700,7 @@ pub fn handle_get(req: &Req) -> Option<Res> {
         "/api/files" => serve_json(&json!(crate::features::files::search_files(req.query("q").unwrap_or("")))),
         "/api/learning" => serve_json(&crate::jira::learning::learning_summary()),
         "/api/state" => serve_state(req),
+        "/api/conversation" => serve_conversation(req),
         _ if url.starts_with("/api/voice/") => crate::features::voice::serve_voice(url),
         _ if url.starts_with("/api/speech/") => crate::features::speech::serve_speech(url),
         _ => return None,
@@ -730,6 +741,13 @@ mod tests {
         assert!(set_gemini_model(gem, Some("carbon"), Some("xhigh")).is_err());
         assert_eq!(crate::sessions::registry::load_routes()["areas"]["gem"]["model"], "gemini-4-carbon-high");
         assert_eq!(load().get("sessionOverrides"), None);
+    }
+
+    #[test]
+    fn the_conversation_view_refuses_an_id_that_is_not_a_uuid() {
+        let r = handle_get(&Req::new("GET", "/api/conversation?conversation=../x")).unwrap();
+        assert_eq!(r.code, 400);
+        assert_eq!(handle_get(&Req::new("GET", "/api/conversation")).unwrap().code, 400);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 import { h, toast, state, requestOrFail } from "../lib/base.js";
 import { t } from "../lib/i18n.js";
 import { GEMINI_FAMILIES, geminiLabel, geminiOf } from "./new-session.js";
+import { conversationView, savedView, saveView } from "./conversation.js";
 
 const KEYS = [
   ["Esc", "\x1b", t("Interrumpe lo que esté haciendo (como Escape en VS Code)")],
@@ -209,9 +210,12 @@ function createPanel(conversation, name, onClose) {
     scrollBtn(t("Bajar"), t("Bajar (Av Pág)"), "M6 9l6 6 6-6", "\x1b[6~"),
     scrollBtn(t("Ir al final"), t("Ir al final (Ctrl+Fin)"), "M6 7l6 6 6-6M6 17h12", "\x1b[1;5F"),
   ]);
-  const head = [h("span", { class: "term-title" }, [dot, h("strong", { text: name }), h("span", { class: "term-sub" }, [activity, status])]), adjust, scrollBtns, profileControls(conversation, name)];
+  const viewBtn = (view, label) => h("button", { type: "button", "data-view": view, text: label, onpointerdown: (e) => e.preventDefault(), onclick: () => (view === "conversation" && geminiOf(conversation) ? unsupported() : saveView(view)) });
+  const modeBtns = h("div", { class: "term-mode", role: "group", "aria-label": t("Vista") }, [viewBtn("terminal", t("Terminal")), viewBtn("conversation", t("Conversación"))]);
+  const conv = conversationView(conversation, () => unsupported());
+  const head = [h("span", { class: "term-title" }, [dot, h("strong", { text: name }), h("span", { class: "term-sub" }, [activity, status])]), adjust, modeBtns, scrollBtns, profileControls(conversation, name)];
   if (onClose) head.push(h("button", { class: "btn subtle", type: "button", text: t("Cerrar"), onclick: onClose }));
-  const root = h("div", { class: "term-panel" }, [h("div", { class: "term-head" }, head), h("div", { class: "term-wrap" }, [screen]), keys, h("div", { class: "term-compose" }, [attachButton(input, conversation), input, sendBtn, mentions(input)])]);
+  const root = h("div", { class: "term-panel" }, [h("div", { class: "term-head" }, head), h("div", { class: "term-wrap" }, [screen, conv.root]), keys, h("div", { class: "term-compose" }, [attachButton(input, conversation), input, sendBtn, mentions(input)])]);
   const panel = { root, conversation, ws: null, term: null, fit: null, closed: false, pending: [], pendingBytes: 0, overflowed: false, replaying: false };
   panel.paintActivity = () => {
     const [cls, text] = activityOf(conversation);
@@ -221,6 +225,32 @@ function createPanel(conversation, name, onClose) {
     activity.textContent = cls === "busy" || cls === "on" ? "" : text;
   };
   panel.paintActivity();
+  const setView = (view) => {
+    const reading = view === "conversation" && !geminiOf(conversation);
+    panel.view = reading ? "conversation" : "terminal";
+    root.classList.toggle("term-reading", reading);
+    screen.hidden = reading;
+    scrollBtns.hidden = reading;
+    for (const b of modeBtns.children) b.setAttribute("aria-pressed", String(b.dataset.view === panel.view));
+    if (reading) {
+      adjust.hidden = true;
+      conv.show();
+    } else {
+      conv.hide();
+      requestAnimationFrame(() => {
+        if (panel.term) panel.term.refresh(0, panel.term.rows - 1);
+        if (panel.checkFit) panel.checkFit();
+      });
+    }
+  };
+  const unsupported = () => {
+    toast(t("La vista de conversación aún no está disponible para Gemini."));
+    setView("terminal");
+  };
+  const onViewChange = (e) => !panel.closed && setView(e.detail);
+  document.addEventListener("chat-view", onViewChange);
+  panel.conv = conv;
+  setView(savedView());
   input.addEventListener("input", () => autoGrow(input));
   panel.visible = () => !document.hidden && root.isConnected;
   panel.catchUp = () => {
@@ -241,7 +271,7 @@ function createPanel(conversation, name, onClose) {
 
   adjust.addEventListener("click", () => panel.claim("ajustar"));
   panel.checkFit = () => {
-    if (squeezed(root)) return (adjust.hidden = true);
+    if (squeezed(root) || panel.view === "conversation") return (adjust.hidden = true);
     let dims = null;
     try {
       dims = panel.term && panel.fit.proposeDimensions();
@@ -270,6 +300,8 @@ function createPanel(conversation, name, onClose) {
   panel.resize = () => {};
   panel.dispose = () => {
     panel.closed = true;
+    conv.hide();
+    document.removeEventListener("chat-view", onViewChange);
     try {
       panel.ws && panel.ws.close();
     } catch (e) {}
@@ -285,6 +317,7 @@ function createPanel(conversation, name, onClose) {
     setTimeout(() => panel.send("\r"), 150);
     input.value = "";
     autoGrow(input);
+    if (panel.view === "conversation") setTimeout(conv.poll, 1500);
   };
   sendBtn.addEventListener("click", submit);
   input.addEventListener("keydown", (e) => {
@@ -549,6 +582,7 @@ function syncViewport() {
       if (p.checkFit) p.checkFit();
       const screen = p.root.querySelector(".term-screen");
       if (open && screen && p.root.contains(document.activeElement)) screen.scrollTop = screen.scrollHeight;
+      if (open && p.conv && p.root.contains(document.activeElement)) p.conv.pinBottom();
     }
   });
 }
