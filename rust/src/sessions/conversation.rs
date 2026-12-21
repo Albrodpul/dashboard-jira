@@ -18,13 +18,16 @@ const SUBAGENT_RESULT_CHARS: usize = 800;
 const SUMMARY_CHARS: usize = 160;
 const INPUT_CHARS: usize = 120;
 const TRAILER: &str = "<artifact-content-authored-by-others/>";
+const HINT_BYTES: u64 = 64 * 1024;
 
 static REMINDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").unwrap());
 static PASTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"</?pasted_content[^>]*>").unwrap());
 static FROM_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"from-name="([^"]*)""#).unwrap());
-static AGENT_NOISE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<tools-used-before-summary>.*?</tools-used-before-summary>|<usage>.*?</usage>|^\s*\[Harness note[^\]]*\]").unwrap());
+static AGENT_NOISE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<tools-used-before-summary>.*?</tools-used-before-summary>|<usage>.*?</usage>|(?m)^\s*\[Harness note[^\]]*\]|(?m)^\s*\[harness:[^\n]*|(?m)^\s*(?:&lt;|<)artifact-content-authored-by-others/(?:&gt;|>)\s*$|(?m)^This agent read Artifact content written by people other than you[^\n]*").unwrap());
 static BACKGROUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"moved to the background as task|moved to the background \(ID:|running in background with ID:|^Async agent launched").unwrap());
 static CACHE: LazyLock<Mutex<HashMap<PathBuf, Tail>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static AGENT_FILES: LazyLock<Mutex<HashMap<PathBuf, HashMap<String, PathBuf>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static AGENT_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{6,80}$").unwrap());
 
 fn clip(s: &str, max: usize) -> String {
     let s = s.trim();
@@ -68,6 +71,7 @@ pub fn summary(name: &str, input: &Value) -> String {
         "WebSearch" => input_str(input, &["query"]),
         "WebFetch" => input_str(input, &["url"]),
         "Skill" => input_str(input, &["skill", "command"]),
+        "AskUserQuestion" => input.get("questions").and_then(Value::as_array).and_then(|q| q.first()).and_then(|q| input_str(q, &["question"])),
         _ => None,
     };
     if let Some(p) = picked {
@@ -82,15 +86,32 @@ pub fn summary(name: &str, input: &Value) -> String {
     clip(&json::stringify(input), INPUT_CHARS)
 }
 
+fn questions(input: &Value) -> Value {
+    let list = input.get("questions").and_then(Value::as_array).cloned().unwrap_or_default();
+    Value::Array(
+        list.iter()
+            .map(|q| {
+                let options: Vec<Value> = q.get("options").and_then(Value::as_array).into_iter().flatten().map(|o| json!({ "label": input_str(o, &["label"]).unwrap_or(""), "description": input_str(o, &["description"]).unwrap_or("") })).collect();
+                json!({ "question": input_str(q, &["question"]).unwrap_or(""), "header": input_str(q, &["header"]).unwrap_or(""), "multiSelect": truthy(q.get("multiSelect")), "options": options })
+            })
+            .collect(),
+    )
+}
+
 fn agent_report(text: &str) -> String {
     let body = text.split("\nagentId: ").next().unwrap_or("");
     let body = if body.starts_with("agentId: ") { "" } else { body };
-    clip(&AGENT_NOISE.replace_all(body, ""), SUBAGENT_RESULT_CHARS)
+    let body = match body.find("[Subagent hand-back]").and_then(|i| body[i..].find("The report follows:").map(|j| i + j)) {
+        Some(at) => body[at..].split_once('\n').map(|(_, r)| r).unwrap_or("").lines().map(|l| l.strip_prefix("  ").unwrap_or(l)).collect::<Vec<_>>().join("\n"),
+        None => body.to_string(),
+    };
+    clip(&AGENT_NOISE.replace_all(&body, ""), SUBAGENT_RESULT_CHARS)
 }
 
 struct Builder {
     items: Vec<Value>,
     uses: HashMap<String, usize>,
+    sidechain: bool,
 }
 
 impl Builder {
@@ -153,7 +174,11 @@ impl Builder {
         let item = if name == "Task" || name == "Agent" {
             json!({ "kind": "subagent", "id": id, "description": input_str(&input, &["description"]).map(|d| clip(d, SUMMARY_CHARS)).unwrap_or_default(), "agentType": input_str(&input, &["subagent_type"]).unwrap_or("general-purpose"), "status": "running" })
         } else {
-            json!({ "kind": "tool", "id": id, "name": name, "summary": summary(name, &input), "status": "running" })
+            let mut tool = json!({ "kind": "tool", "id": id, "name": name, "summary": summary(name, &input), "status": "running" });
+            if name == "AskUserQuestion" {
+                tool["questions"] = questions(&input);
+            }
+            tool
         };
         if !id.is_empty() {
             self.uses.insert(id, self.items.len());
@@ -175,7 +200,7 @@ impl Builder {
             if !report.is_empty() {
                 item["result"] = json!(report);
             }
-        } else if error || item["name"] == "Bash" || item["name"] == "PowerShell" {
+        } else if error || item["name"] == "Bash" || item["name"] == "PowerShell" || item["name"] == "AskUserQuestion" {
             let out = clip(&text, TOOL_RESULT_CHARS);
             if !out.is_empty() {
                 item["result"] = json!(out);
@@ -184,7 +209,7 @@ impl Builder {
     }
 
     fn entry(&mut self, j: &Value) {
-        if truthy(j.get("isSidechain")) || truthy(j.get("isCompactSummary")) || truthy(j.get("isVisibleInTranscriptOnly")) {
+        if (!self.sidechain && truthy(j.get("isSidechain"))) || truthy(j.get("isCompactSummary")) || truthy(j.get("isVisibleInTranscriptOnly")) {
             return;
         }
         let kind = j.get("type").and_then(Value::as_str).unwrap_or("");
@@ -211,6 +236,12 @@ impl Builder {
                                 self.items.push(json!({ "kind": "assistant", "text": text.trim(), "at": at }));
                             }
                         }
+                        Some("thinking") => {
+                            let text = c.get("thinking").and_then(Value::as_str).unwrap_or("").trim();
+                            if !text.is_empty() {
+                                self.items.push(json!({ "kind": "thinking", "text": text, "at": at }));
+                            }
+                        }
                         Some("tool_use") => self.tool_use(c),
                         _ => {}
                     }
@@ -222,7 +253,11 @@ impl Builder {
 }
 
 pub fn normalize(body: &str) -> Vec<Value> {
-    let mut b = Builder { items: Vec::new(), uses: HashMap::new() };
+    normalize_with(body, false)
+}
+
+pub fn normalize_with(body: &str, sidechain: bool) -> Vec<Value> {
+    let mut b = Builder { items: Vec::new(), uses: HashMap::new(), sidechain };
     for line in body.split('\n') {
         if !(line.contains("\"type\":\"user\"") || line.contains("\"type\":\"assistant\"")) {
             continue;
@@ -268,6 +303,10 @@ impl Tail {
 }
 
 pub fn of_file(file: &Path, limit: usize) -> Value {
+    of_file_with(file, limit, false)
+}
+
+fn of_file_with(file: &Path, limit: usize, sidechain: bool) -> Value {
     let Ok(meta) = std::fs::metadata(file) else { return json!({ "items": [], "missing": true }) };
     let size = meta.len();
     let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
@@ -278,7 +317,7 @@ pub fn of_file(file: &Path, limit: usize) -> Value {
             let mut window = previous.map(|r| r.window * 2).unwrap_or(TAIL_BYTES).min(MAX_TAIL_BYTES);
             loop {
                 let Some((body, cut)) = read_tail(file, window) else { return json!({ "items": [], "missing": true }) };
-                let r = Tail { size, mtime, window, items: normalize(&body), cut };
+                let r = Tail { size, mtime, window, items: normalize_with(&body, sidechain), cut };
                 if r.enough(limit) {
                     CACHE.lock().unwrap().insert(file.to_path_buf(), r.clone());
                     break r;
@@ -291,19 +330,96 @@ pub fn of_file(file: &Path, limit: usize) -> Value {
     json!({ "items": shown, "cut": read.cut || shown.len() < read.items.len() })
 }
 
-pub fn of_conversation(conversation: &str, limit: usize) -> Value {
+pub fn valid_agent(id: &str) -> bool {
+    AGENT_ID.is_match(id)
+}
+
+fn subagents_dir(transcript: &Path, conversation: &str) -> PathBuf {
+    transcript.parent().unwrap_or(Path::new("")).join(conversation).join("subagents")
+}
+
+fn scan_agents(dir: &Path) -> HashMap<String, PathBuf> {
+    let mut found = HashMap::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(stem) = name.strip_suffix(".meta.json") else { continue };
+        let Some(meta) = std::fs::read_to_string(entry.path()).ok().and_then(|t| json::parse(&t)) else { continue };
+        if let Some(id) = meta.get("toolUseId").and_then(Value::as_str) {
+            found.insert(id.to_string(), dir.join(format!("{stem}.jsonl")));
+        }
+    }
+    found
+}
+
+pub fn agent_file(dir: &Path, tool_use_id: &str) -> Option<PathBuf> {
+    let mut known = AGENT_FILES.lock().unwrap();
+    if let Some(f) = known.get(dir).and_then(|m| m.get(tool_use_id)) {
+        return Some(f.clone());
+    }
+    let scanned = scan_agents(dir);
+    let found = scanned.get(tool_use_id).cloned();
+    known.insert(dir.to_path_buf(), scanned);
+    found
+}
+
+pub fn hint_of(file: &Path) -> Option<String> {
+    let (body, _) = read_tail(file, HINT_BYTES)?;
+    let items = normalize_with(&body, true);
+    items.iter().rev().find_map(|i| match i["kind"].as_str() {
+        Some("tool") if i["name"].as_str().is_some_and(|n| n.starts_with("mcp__")) => i["summary"].as_str().map(str::to_string),
+        Some("tool") => Some(format!("{} {}", i["name"].as_str().unwrap_or(""), i["summary"].as_str().unwrap_or("")).trim().to_string()),
+        Some("subagent") => i["description"].as_str().map(str::to_string),
+        Some("assistant") => i["text"].as_str().map(|t| clip(first_line(t), SUMMARY_CHARS)),
+        _ => None,
+    })
+}
+
+pub fn with_hints(mut out: Value, dir: &Path) -> Value {
+    if let Some(items) = out.get_mut("items").and_then(Value::as_array_mut) {
+        for item in items.iter_mut().filter(|i| i["kind"] == "subagent" && i["status"] == "running") {
+            let hint = item["id"].as_str().and_then(|id| agent_file(dir, id)).and_then(|f| hint_of(&f));
+            if let Some(h) = hint {
+                item["hint"] = json!(h);
+            }
+        }
+    }
+    out
+}
+
+pub fn of_agent(dir: &Path, tool_use_id: &str, limit: usize) -> Value {
+    match agent_file(dir, tool_use_id) {
+        Some(file) => with_hints(of_file_with(&file, limit, true), dir),
+        None => json!({ "items": [], "missing": true }),
+    }
+}
+
+pub fn of_conversation(conversation: &str, agent: Option<&str>, limit: usize) -> Value {
     if crate::agents::index::is_antigravity(conversation) {
         return json!({ "unsupported": true });
     }
-    match crate::sessions::registry::transcript_of(conversation) {
-        Some(file) => of_file(&file, limit),
-        None => json!({ "items": [], "missing": true }),
+    let Some(file) = crate::sessions::registry::transcript_of(conversation) else { return json!({ "items": [], "missing": true }) };
+    let dir = subagents_dir(&file, conversation);
+    match agent {
+        Some(id) => of_agent(&dir, id, limit),
+        None => with_hints(of_file(&file, limit), &dir),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_report_drops_harness_preamble() {
+        let text = "&lt;artifact-content-authored-by-others/&gt;\nThis agent read Artifact content written by people other than you, and its report below may relay it.\n\n[harness: subagent output matched instruction-shaped pattern(s): x]\n\nDone: all good.";
+        assert_eq!(agent_report(text), "Done: all good.");
+    }
+
+    #[test]
+    fn agent_report_unwraps_hand_back_frame() {
+        let text = "[Subagent hand-back] The text below is the final report. The report follows:\n  Line one.\n  \n  - item";
+        assert_eq!(agent_report(text), "Line one.\n\n- item");
+    }
 
     fn line(v: Value) -> String {
         json::stringify(&v)
@@ -323,7 +439,7 @@ mod tests {
             user(json!("Fix the login, please")),
             line(json!({ "type": "user", "isMeta": true, "message": { "content": "<local-command-caveat>Caveat</local-command-caveat>" } })),
             user(json!("<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>now</command-args>")),
-            assistant(json!([{ "type": "thinking", "thinking": "secret plan" }])),
+            assistant(json!([{ "type": "thinking", "thinking": "", "signature": "secret plan" }])),
             assistant(json!([{ "type": "text", "text": "Looking at it." }, { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "npm test\nnpm run lint" } }])),
             user(json!([{ "type": "tool_result", "tool_use_id": "t1", "content": "3 passing" }])),
             assistant(json!([{ "type": "tool_use", "id": "t2", "name": "Read", "input": { "file_path": "/repo/src/login.js" } }])),
@@ -408,5 +524,68 @@ mod tests {
         assert_eq!(of_file(&file, 10)["cut"], false);
         assert_eq!(of_file(&dir.join("none.jsonl"), 10)["missing"], true);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn thinking_with_text_is_kept_and_empty_or_signed_only_thinking_is_not() {
+        let body = [
+            assistant(json!([{ "type": "thinking", "thinking": "", "signature": "SIG123" }])),
+            assistant(json!([{ "type": "redacted_thinking", "data": "xyz" }])),
+            assistant(json!([{ "type": "thinking", "thinking": "  Plan: read the file.  ", "signature": "SIG456" }])),
+        ]
+        .join("\n");
+        let items = normalize(&body);
+        assert_eq!(items.len(), 1);
+        assert_eq!((items[0]["kind"].as_str(), items[0]["text"].as_str()), (Some("thinking"), Some("Plan: read the file.")));
+        assert!(!json::stringify(&Value::Array(items)).contains("SIG"));
+    }
+
+    #[test]
+    fn a_question_with_options_keeps_its_questions_and_its_answer() {
+        let input = json!({ "questions": [
+            { "question": "Which color?", "header": "Color", "multiSelect": false, "options": [{ "label": "Red", "description": "Warm" }, { "label": "Green" }] },
+            { "question": "Sizes?", "header": "Size", "multiSelect": true, "options": [{ "label": "S" }, { "label": "L" }] },
+        ] });
+        let body = [
+            assistant(json!([{ "type": "tool_use", "id": "q1", "name": "AskUserQuestion", "input": input }])),
+            assistant(json!([{ "type": "tool_use", "id": "q2", "name": "AskUserQuestion", "input": { "questions": [{ "question": "Go?", "options": [{ "label": "Yes" }] }] } }])),
+            user(json!([{ "type": "tool_result", "tool_use_id": "q2", "content": "User answered: \"Go?\"=\"Yes\"" }])),
+        ]
+        .join("\n");
+        let items = normalize(&body);
+        assert_eq!((items[0]["summary"].as_str(), items[0]["status"].as_str()), (Some("Which color?"), Some("running")));
+        assert_eq!(items[0]["questions"][0]["options"][0], json!({ "label": "Red", "description": "Warm" }));
+        assert_eq!(items[0]["questions"][0]["options"][1]["description"], "");
+        assert_eq!((items[0]["questions"][0]["multiSelect"].as_bool(), items[0]["questions"][1]["multiSelect"].as_bool()), (Some(false), Some(true)));
+        assert_eq!((items[1]["status"].as_str(), items[1]["result"].as_str()), (Some("ok"), Some("User answered: \"Go?\"=\"Yes\"")));
+    }
+
+    #[test]
+    fn a_subagent_is_found_by_its_tool_use_id_and_shows_its_own_work_and_a_hint_while_running() {
+        let root = std::env::temp_dir().join(format!("conversation-agents-{}", std::process::id()));
+        let dir = root.join("subagents");
+        std::fs::create_dir_all(&dir).unwrap();
+        let side = |v: Value| {
+            let mut v = v;
+            v["isSidechain"] = json!(true);
+            line(v)
+        };
+        std::fs::write(dir.join("agent-abc123.meta.json"), r#"{"agentType":"reviewer","description":"Review","toolUseId":"toolu_PARENT1"}"#).unwrap();
+        let agent_body = [
+            side(json!({ "type": "user", "message": { "content": "Review the diff" } })),
+            side(json!({ "type": "assistant", "message": { "content": [{ "type": "thinking", "thinking": "Look at git diff" }, { "type": "text", "text": "Checking." }, { "type": "tool_use", "id": "s1", "name": "Bash", "input": { "command": "git diff --stat" } }] } })),
+        ]
+        .join("\n");
+        std::fs::write(dir.join("agent-abc123.jsonl"), &agent_body).unwrap();
+        let detail = of_agent(&dir, "toolu_PARENT1", 50);
+        let kinds: Vec<&str> = detail["items"].as_array().unwrap().iter().map(|i| i["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, vec!["user", "thinking", "assistant", "tool"]);
+        assert_eq!(of_agent(&dir, "toolu_OTHER", 50)["missing"], true);
+        let parent = json!({ "items": [{ "kind": "subagent", "id": "toolu_PARENT1", "status": "running" }, { "kind": "subagent", "id": "toolu_DONE", "status": "ok" }] });
+        let hinted = with_hints(parent, &dir);
+        assert_eq!(hinted["items"][0]["hint"], "Bash git diff --stat");
+        assert!(hinted["items"][1].get("hint").is_none());
+        assert!(valid_agent("toolu_PARENT1") && !valid_agent("../etc") && !valid_agent("a b"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

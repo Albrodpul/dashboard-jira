@@ -212,7 +212,7 @@ function createPanel(conversation, name, onClose) {
   ]);
   const viewBtn = (view, label) => h("button", { type: "button", "data-view": view, text: label, onpointerdown: (e) => e.preventDefault(), onclick: () => (view === "conversation" && geminiOf(conversation) ? unsupported() : saveView(view)) });
   const modeBtns = h("div", { class: "term-mode", role: "group", "aria-label": t("Vista") }, [viewBtn("terminal", t("Terminal")), viewBtn("conversation", t("Conversación"))]);
-  const conv = conversationView(conversation, () => unsupported());
+  const conv = conversationView(conversation, { onUnsupported: () => unsupported(), send: (data) => panel.send(data), openTerminal: () => setView("terminal") });
   const head = [h("span", { class: "term-title" }, [dot, h("strong", { text: name }), h("span", { class: "term-sub" }, [activity, status])]), adjust, modeBtns, scrollBtns, profileControls(conversation, name)];
   if (onClose) head.push(h("button", { class: "btn subtle", type: "button", text: t("Cerrar"), onclick: onClose }));
   const root = h("div", { class: "term-panel" }, [h("div", { class: "term-head" }, head), h("div", { class: "term-wrap" }, [screen, conv.root]), keys, h("div", { class: "term-compose" }, [attachButton(input, conversation), input, sendBtn, mentions(input)])]);

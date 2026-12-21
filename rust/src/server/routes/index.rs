@@ -633,8 +633,12 @@ fn serve_conversation(req: &Req) -> Res {
     if !CONVERSATION_RE.is_match(id) {
         return error_res(400, "conversación no válida");
     }
+    let agent = req.query("agent").filter(|a| !a.is_empty());
+    if agent.is_some_and(|a| !conversation::valid_agent(a)) {
+        return error_res(400, "subagente no válido");
+    }
     let limit = req.query("limit").and_then(|l| l.trim().parse::<usize>().ok()).filter(|l| *l > 0).unwrap_or(conversation::DEFAULT_LIMIT).min(conversation::MAX_LIMIT);
-    serve_json(&conversation::of_conversation(id, limit))
+    serve_json(&conversation::of_conversation(id, agent, limit))
 }
 
 pub fn handle_get(req: &Req) -> Option<Res> {
@@ -748,6 +752,8 @@ mod tests {
         let r = handle_get(&Req::new("GET", "/api/conversation?conversation=../x")).unwrap();
         assert_eq!(r.code, 400);
         assert_eq!(handle_get(&Req::new("GET", "/api/conversation")).unwrap().code, 400);
+        let bad_agent = handle_get(&Req::new("GET", "/api/conversation?conversation=11111111-2222-4333-8444-000000000001&agent=../x")).unwrap();
+        assert_eq!(bad_agent.code, 400);
     }
 
     #[test]

@@ -244,13 +244,45 @@
 .conv-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; }
 .conv-dot.ok { background: var(--ok); }
 .conv-dot.err { background: var(--danger); }
-.conv-agent { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
-.conv-agent-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .conv-agent-head strong { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .conv-agent-type { font-size: 12px; color: var(--ink-3); font-family: var(--mono); }
-.conv-agent-result { margin-top: 6px; }
-.conv-agent-result > summary { font-size: 12.5px; color: var(--accent); cursor: pointer; }
-.conv-agent-result .conv-md { margin-top: 6px; font-size: 13.5px; }
+.conv-agent { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.conv-agent-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; padding: 9px 12px; cursor: pointer; list-style: none; }
+.conv-agent-head::-webkit-details-marker { display: none; }
+.conv-agent-head::after { content: "▸"; margin-left: auto; font-size: 11px; color: var(--ink-3); }
+.conv-agent[open] > .conv-agent-head::after { content: "▾"; }
+.conv-agent-dot { display: inline-flex; flex: none; }
+.conv-agent-hint { order: 2; flex: 1 1 100%; min-width: 0; padding-left: 17px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv-agent-body { padding: 0 12px 10px; }
+.conv-agent-label { margin: 2px 0 4px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.conv-agent-result .conv-md { font-size: 13.5px; margin-bottom: 8px; }
+.conv-nested { margin: 4px 0 0; padding: 8px 0 0 12px; border-top: 1px solid var(--line); gap: 6px; font-size: 13.5px; }
+.conv-nested .conv-bubble { max-width: 100%; }
+.conv-think > summary { display: inline-flex; align-items: center; gap: 6px; padding: 2px 6px; border-radius: 6px; font-size: 12.5px; color: var(--ink-3); cursor: pointer; list-style: none; }
+.conv-think > summary::-webkit-details-marker { display: none; }
+.conv-think > summary::before { content: "▸"; font-size: 10px; }
+.conv-think[open] > summary::before { content: "▾"; }
+.conv-think > summary:hover { background: var(--mute-soft); }
+.conv-think .conv-md { margin: 4px 0 4px 6px; padding-left: 10px; font-size: 13.5px; color: var(--ink-3); font-style: italic; }
+.conv-pending { display: flex; flex-direction: column; gap: 8px; max-width: 860px; margin: 12px auto 0; }
+.conv-pending:empty { display: none; }
+.conv-pending-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: 12px; background: var(--accent-soft); color: var(--ink); }
+.conv-pending-card.answered { border-color: var(--line); background: var(--surface-2); }
+.conv-pending-kind { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.conv-pending-why, .conv-pending-done { margin: 0; font-size: 13px; color: var(--ink-2); }
+.conv-pending-text { margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
+.conv-pending-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.conv-question { display: flex; flex-direction: column; gap: 6px; }
+.conv-question + .conv-question { padding-top: 8px; border-top: 1px solid var(--line); }
+.conv-options { display: flex; flex-direction: column; gap: 6px; }
+.conv-option { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; touch-action: manipulation; }
+.conv-option:hover { border-color: var(--accent); }
+.conv-option[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.conv-option-label { font-weight: 600; }
+.conv-option-desc { font-size: 12.5px; color: var(--ink-3); }
+.conv-other { display: flex; gap: 8px; }
+.conv-other-input { flex: 1 1 auto; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; }
+.conv-other-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 @media (max-width: 760px) {
   .conv-view { padding: 10px 12px 14px; font-size: 15px; }
   .conv-bubble { max-width: 88%; }

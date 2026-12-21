@@ -8,17 +8,19 @@ export function decide(p, decision, b) {
   let reason = "";
   if (decision === "deny") {
     reason = window.prompt(t("¿Por qué? (opcional, se lo dice a la sesión)"), "");
-    if (reason === null) return;
+    if (reason === null) return null;
   }
   b.disabled = true;
-  requestOrFail("/api/permission/decide", { id: p.id, decision, reason })
+  return requestOrFail("/api/permission/decide", { id: p.id, decision, reason })
     .then(() => {
       toast(decision === "deny" ? t("Denegado: la sesión sigue sin hacerlo.") : decision === "always" ? t("Permitido, y a partir de ahora «{rule}» pasa solo.", { rule: p.key }) : t("Permitido: la sesión sigue."));
       return refresh(true);
     })
+    .then(() => true)
     .catch(() => {
       b.disabled = false;
       toast(t("Ya no estaba esperando: puede que haya caducado."));
+      return false;
     });
 }
 
