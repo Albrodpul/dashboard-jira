@@ -48,7 +48,7 @@ pub fn repos_of(p: &Project) -> Vec<String> {
     p.deploy_targets.iter().filter_map(|t| t.get("repo").and_then(Value::as_str)).filter(|r| REPO.is_match(r)).map(str::to_string).collect()
 }
 
-fn repos() -> Vec<(String, String)> {
+pub fn repos() -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for p in crate::core::config::projects() {
         for repo in repos_of(&p) {

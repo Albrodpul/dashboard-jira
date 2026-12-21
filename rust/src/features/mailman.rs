@@ -576,7 +576,7 @@ fn compose_reminder(r: &Value, id: &str) -> String {
 }
 
 fn compose_relay(r: &Value, id: &str) -> String {
-    if truthy(r.get("role")) || text(r, "via") == "peer" {
+    if truthy(r.get("role")) || ["peer", "notice"].contains(&text(r, "via")) {
         return compose_role(&js(r.get("text")), id);
     }
     let how = if text(r, "via") == "telegram" { "por Telegram, respondiendo a un mensaje de esta sesión (si tienes que contestarle, hazlo con board.js tg)" } else { "pasado por la orquestadora" };

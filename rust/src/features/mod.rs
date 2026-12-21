@@ -1,5 +1,6 @@
 pub mod aws_alarms;
 pub mod board_alive;
+pub mod ci_watch;
 pub mod claude_token;
 pub mod daily;
 pub mod deploy_status;

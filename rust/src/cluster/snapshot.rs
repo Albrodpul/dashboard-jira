@@ -6,7 +6,7 @@ use crate::core::records::{SPECS, STAMPS_KEY, merge_records};
 use serde_json::{Map, Value, json};
 
 const ROUTE_ROLES: [&str; 4] = ["reporter", "orchestrator", "followUp", "board"];
-pub const SYNC_KEYS: [&str; 26] = [
+pub const SYNC_KEYS: [&str; 27] = [
     "tasks",
     "aliases",
     "seenEpics",
@@ -33,6 +33,7 @@ pub const SYNC_KEYS: [&str; 26] = [
     "reporterNoticeAt",
     "boardNoticeAt",
     "orchestratorNoticeAt",
+    "ciNotified",
 ];
 const MERGED_KEYS: [&str; 2] = ["tasks", "deleted"];
 
