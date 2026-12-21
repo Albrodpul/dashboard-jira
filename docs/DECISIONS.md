@@ -123,7 +123,7 @@ The owner uses a PC (Windows) and a Mac at the same time, on the same network, a
 - **From the board to Jira only with the owner's button.** "Revisada" moves a done card to review and "Publicar en Jira" posts a comment a session proposed (`board.js comment`). Pressing them is his order, like Hacer or Desplegar, and they are the only things the board writes to Jira. So questions for the reviewer are in one place, not spread across sessions.
 - **Pause, to save quota.** Each notice to the reporter is a full turn with all its context. While paused the server stops telling it about news (Refresh still does) and does not fire scheduled follow-ups. Asked for during a week the reviewer was on holiday. Pause does not stop deliveries: the board makes them, not a session.
 - **The Jira reader uses the changelog in the search.** With 1,100 tickets touched in an hour, fetching them one by one took over 2 minutes.
-- **GitHub activity is read from branches**: GitHub events arrive hours late.
+- **GitHub activity is read from branches**: GitHub events arrive hours late. All branches are asked for (up to 100 per repository), not "the 15 most recent": GitHub does not really order branches by commit date, and on 2026-12-21 that left `develop` out of landing-page, so a commit of a teammate never showed. Only commits from the last days come back, so old branches cost nothing.
 
 ## Delivery (the board is the mailman)
 

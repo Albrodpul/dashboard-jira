@@ -14,7 +14,7 @@ const KEEP_DAYS: i64 = 7;
 const KEEP_MAX: usize = 150;
 const MAX_COMMITS: usize = 6;
 const PUSH_GAP: i64 = 45 * 60 * 1000;
-const COMMITS_QUERY: &str = r#"query($owner:String!,$name:String!,$since:GitTimestamp!){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/",first:15,orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name target{... on Commit{history(first:40,since:$since){nodes{oid message committedDate author{name user{login}}}}}}}}}}"#;
+const COMMITS_QUERY: &str = r#"query($owner:String!,$name:String!,$since:GitTimestamp!){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/",first:100){nodes{name target{... on Commit{history(first:40,since:$since){nodes{oid message committedDate author{name user{login}}}}}}}}}}"#;
 const REVIEW: [(&str, &str); 3] = [("approved", "la aprueba"), ("changes_requested", "pide cambios"), ("commented", "la comenta")];
 
 static ME: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
