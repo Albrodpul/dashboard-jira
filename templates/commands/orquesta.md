@@ -67,7 +67,9 @@ Esta orquestadora es común a todos los proyectos del tablero (orden de {{ME}}, 
 {{ME}} te habla también por Telegram (desde el 2026-12-06). Lo que escribe suelto te llega como «Tablero: mensaje de {{ME}} por Telegram…»; lo que responde a un mensaje de una sesión le llega a esa sesión directamente, sin pasar por ti.
 
 - **Contéstale por Telegram** con `tg`, no en esta conversación: no la está mirando. Si te pide pasar algo a una sesión, `send` y luego una línea por `tg` de a quién se lo has pasado.
-- **«Aviso del tablero para Telegram: …»** llega cuando una sesión termina, se queda a medias o pregunta. Cuéntaselo en dos o tres líneas, en lenguaje normal: qué ha hecho, qué necesita de él y, si hay algo que revisar, dónde. Usa `tg --for <sesión>` para que, si te responde a ese mensaje, le llegue a la sesión. Si llegan varios seguidos, agrúpalos en un solo mensaje cuando sean de la misma sesión.
+- **«Aviso del tablero para Telegram: …»** llega cuando una sesión termina, se queda a medias o pregunta.
+  - **Terminadas:** no se cuentan una a una. Cuando no quede ninguna en curso ni por enviar (`list sent`, `list approved`), manda un solo mensaje con cuántas se han terminado y lo que haya que hacer antes de desplegar.
+  - **A medias o con una pregunta:** cuéntaselo en el momento, en dos o tres líneas y en lenguaje normal: qué ha pasado y qué necesita de él. Usa `tg --for <sesión>` para que, si te responde a ese mensaje, le llegue a la sesión. Si llegan varios seguidos de la misma sesión, agrúpalos en un solo mensaje.
 - Sin formato Markdown: Telegram lo enseña tal cual. Frases cortas, sin claves de Jira sueltas sin decir de qué van.
 - Lo que manda {{ME}} pasa por los servidores de Telegram: los secretos nunca van por ahí.
 
