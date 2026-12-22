@@ -1,4 +1,4 @@
-import { state, h, post, switchView, setRender, setRefresh, empty, reviewer, button, SETTINGS, openSettings } from "./lib/base.js";
+import { state, h, post, switchView, setRender, setRefresh, empty, reviewer, button, SETTINGS, openSettings, toast } from "./lib/base.js";
 import { paintSettings, settingsButton, lastSection, GEAR } from "./components/settings.js";
 import { syncPush } from "./views/notifications.js";
 import { renderTasks, renderToday, renderBoard, boardSearch } from "./views/tasks.js";
@@ -12,7 +12,7 @@ import { renderFollowUp } from "./views/follow-up.js";
 import { renderReport, updateStamp, mountHeader, quotaBlock, tokenBanner, overtimeBanner, yoloBanner } from "./components/report.js";
 import { renderHome, homeAlerts, stuckBanners, watchdogBanners, alarmBanners } from "./views/home.js";
 import { renderDaily } from "./views/daily.js";
-import { batteryBadge, stayAwakeButton, vacationButton } from "./components/battery.js";
+import { batteryBadge, stayAwakeButton, vacationButton, toggleVacation, setStayAwake, awakeUntil, wakeLabel, COFFEE, PALM } from "./components/battery.js";
 import { renderLearning } from "./views/learning.js";
 import { renderSentry } from "./views/sentry.js";
 import { renderFind, searchBox } from "./views/find.js";
@@ -275,23 +275,33 @@ function renderMore(root, waitingDeploys, errors) {
     ])
   );
   const rows = [];
+  if (hasModule("jira")) rows.push(switchRow(YOLO_ICON, t("Modo YOLO"), state.config && state.config.yolo ? t("Activo: las tareas van solas a su sesión") : t("Apagado: las tareas esperan a que pulses Hacer"), !!(state.config && state.config.yolo), toggleYolo));
   if (hasModule("jira")) {
-    const on = !!(state.config && state.config.yolo);
-    const sw = h("input", { type: "checkbox", role: "switch", class: "sg-switch", "aria-label": t("Modo YOLO") });
-    sw.checked = on;
-    sw.addEventListener("change", (e) => {
-      e.preventDefault();
-      sw.checked = on;
-      toggleYolo();
-    });
-    const icon = h("span", { class: "more-row-icon" });
-    icon.innerHTML = YOLO_ICON;
-    rows.push(h("label", { class: "more-row" }, [icon, h("span", { class: "more-row-text" }, [h("strong", { text: t("Modo YOLO") }), h("span", { text: on ? t("Activo: las tareas van solas a su sesión") : t("Apagado: las tareas esperan a que pulses Hacer") })]), sw]));
+    const vac = !!(state.config && state.config.vacation);
+    rows.push(switchRow(PALM, t("Modo vacaciones"), vac ? t("Activo: YOLO encendido, Mac despierto y despliegue a las 03:00") : t("Apagado: nada se despliega solo"), vac, () => toggleVacation().catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message })))));
+  }
+  const mp = state.cluster && state.cluster.macPower;
+  if (mp && mp.allowed !== null) {
+    const until = awakeUntil(mp);
+    rows.push(switchRow(COFFEE, t("Mac despierto"), until ? t("Hasta el {when}", { when: wakeLabel(until) }) : state.config && state.config.vacation ? t("Lo mantiene el modo vacaciones") : t("Apagado: se dormirá a su hora"), !!until, () => setStayAwake(mp, !until).catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message })))));
   }
   const gear = h("span", { class: "more-row-icon" });
   gear.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${GEAR}</svg>`;
   rows.push(h("button", { type: "button", class: "more-row", onclick: () => openSettings(lastSection()) }, [gear, h("span", { class: "more-row-text" }, [h("strong", { text: t("Ajustes") }), h("span", { text: t("Proyectos, ordenadores, avisos, permisos y apariencia.") })]), h("span", { class: "more-row-chev", text: "›" })]));
   root.appendChild(h("section", { class: "more-block more-rows" }, rows));
+}
+
+function switchRow(svg, title, desc, on, toggle) {
+  const sw = h("input", { type: "checkbox", role: "switch", class: "sg-switch", "aria-label": title });
+  sw.checked = on;
+  sw.addEventListener("change", (e) => {
+    e.preventDefault();
+    sw.checked = on;
+    toggle();
+  });
+  const icon = h("span", { class: "more-row-icon" });
+  icon.innerHTML = svg;
+  return h("label", { class: "more-row" }, [icon, h("span", { class: "more-row-text" }, [h("strong", { text: title }), h("span", { text: desc })]), sw]);
 }
 
 function toggleYolo() {
@@ -411,7 +421,7 @@ function paint() {
     const old = brand.querySelector(".mobile-battery");
     if (old) old.remove();
     const small = batteryBadge(c && c.macPower && c.macPower.battery, null);
-    brand.appendChild(h("span", { class: "mobile-battery" }, [small, stayAwakeButton(), hasModule("jira") ? vacationButton("stay-awake vacation-toggle") : null, quotaBlock()]));
+    brand.appendChild(h("span", { class: "mobile-battery" }, [small, quotaBlock()]));
   }
   paintProjectPicker();
   document.querySelector(".app").setAttribute("data-jira", hasModule("jira") ? "on" : "off");
