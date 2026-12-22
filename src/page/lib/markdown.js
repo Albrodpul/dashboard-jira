@@ -13,6 +13,27 @@ function inline(s) {
 
 const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
 
+function renderList(items) {
+  let i = 0;
+  const level = (indent) => {
+    const tag = items[i].tag;
+    let html = `<${tag}>`;
+    while (i < items.length && items[i].indent >= indent) {
+      if (items[i].indent > indent) {
+        html = html.replace(/<\/li>$/, "") + level(items[i].indent) + "</li>";
+        continue;
+      }
+      if (items[i].tag !== tag) break;
+      html += `<li>${inline(items[i].text)}</li>`;
+      i++;
+    }
+    return `${html}</${tag}>`;
+  };
+  let out = "";
+  while (i < items.length) out += level(items[i].indent);
+  return out;
+}
+
 export function markdown(text) {
   const lines = escapeHtml(text || "").replace(/\r\n?/g, "\n").split("\n");
   const out = [];
@@ -24,7 +45,7 @@ export function markdown(text) {
     para = [];
   };
   const flushList = () => {
-    if (list) out.push(`<${list.tag}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.tag}>`);
+    if (list) out.push(renderList(list.items));
     list = null;
   };
   const flushQuote = () => {
@@ -61,11 +82,8 @@ export function markdown(text) {
       flushPara();
       flushQuote();
       const tag = item[1] ? "ul" : "ol";
-      if (!list || list.tag !== tag) {
-        flushList();
-        list = { tag, items: [] };
-      }
-      list.items.push(item[3]);
+      if (!list) list = { items: [] };
+      list.items.push({ tag, indent: line.length - line.trimStart().length, text: item[3] });
       continue;
     }
     if (!line.trim()) {
@@ -86,7 +104,7 @@ export function markdown(text) {
       continue;
     }
     if (list && /^\s{2,}\S/.test(line)) {
-      list.items[list.items.length - 1] += ` ${line.trim()}`;
+      list.items[list.items.length - 1].text += ` ${line.trim()}`;
       continue;
     }
     flushList();

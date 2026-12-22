@@ -200,7 +200,8 @@
   .term-overlay.term-inline .term-head .term-adjust { order: 4; }
 }
 .term-mode { display: inline-flex; flex: none; border: 1px solid var(--tw-line, var(--line)); border-radius: 8px; overflow: hidden; }
-.term-mode button { min-height: 30px; padding: 0 10px; border: 0; background: transparent; color: var(--tw-ink-3, var(--ink-2)); font: inherit; font-size: 12.5px; cursor: pointer; touch-action: manipulation; }
+.term-mode button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px; border: 0; background: transparent; color: var(--tw-ink-3, var(--ink-2)); font: inherit; font-size: 12.5px; cursor: pointer; touch-action: manipulation; }
+.term-mode svg { width: 15px; height: 15px; flex: none; }
 .term-mode button + button { border-left: 1px solid var(--tw-line, var(--line)); }
 .term-mode button:hover { color: var(--tw-ink, var(--ink)); }
 .term-mode button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
@@ -249,8 +250,8 @@
 .conv-agent { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
 .conv-agent-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; padding: 9px 12px; cursor: pointer; list-style: none; }
 .conv-agent-head::-webkit-details-marker { display: none; }
-.conv-agent-head::after { content: "▸"; margin-left: auto; font-size: 11px; color: var(--ink-3); }
-.conv-agent[open] > .conv-agent-head::after { content: "▾"; }
+.conv-agent-head::before { content: "▸"; flex: none; width: 10px; font-size: 11px; color: var(--ink-3); }
+.conv-agent[open] > .conv-agent-head::before { content: "▾"; }
 .conv-agent-dot { display: inline-flex; flex: none; }
 .conv-agent-hint { order: 2; flex: 1 1 100%; min-width: 0; padding-left: 17px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .conv-agent-body { padding: 0 12px 10px; }
@@ -286,6 +287,10 @@
 @media (max-width: 760px) {
   .conv-view { padding: 10px 12px 14px; font-size: 15px; }
   .conv-bubble { max-width: 88%; }
-  .term-mode button { min-height: 30px; padding: 0 8px; }
+  .term-mode button { min-height: 30px; padding: 0 9px; }
+  .term-mode-text { display: none; }
+  .term-scroll button { width: 30px; }
+  .term-reading .term-key:not(.term-key-main) { display: none; }
+  .term-inline .term-head .term-adjust { flex: 1 1 100%; order: 9; min-height: 0; padding: 3px 10px; font-size: 12.5px; border-radius: 7px; }
   .conv-tool-out { margin-left: 0; }
 }

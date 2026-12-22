@@ -190,7 +190,7 @@ function createPanel(conversation, name, onClose) {
   const keys = h(
     "div",
     { class: "term-keys", role: "group", "aria-label": t("Teclas") },
-    KEYS.map(([label, seq, title]) => h("button", { type: "button", class: "term-key", title, text: label, onpointerdown: (e) => e.preventDefault(), onclick: () => panel.send(seq) }))
+    KEYS.map(([label, seq, title]) => h("button", { type: "button", class: `term-key${seq === "\x1b" || seq === "\x03" ? " term-key-main" : ""}`, title, text: label, onpointerdown: (e) => e.preventDefault(), onclick: () => panel.send(seq) }))
   );
   const icon = (d) => {
     const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -210,8 +210,8 @@ function createPanel(conversation, name, onClose) {
     scrollBtn(t("Bajar"), t("Bajar (Av Pág)"), "M6 9l6 6 6-6", "\x1b[6~"),
     scrollBtn(t("Ir al final"), t("Ir al final (Ctrl+Fin)"), "M6 7l6 6 6-6M6 17h12", "\x1b[1;5F"),
   ]);
-  const viewBtn = (view, label) => h("button", { type: "button", "data-view": view, text: label, onpointerdown: (e) => e.preventDefault(), onclick: () => (view === "conversation" && geminiOf(conversation) ? unsupported() : saveView(view)) });
-  const modeBtns = h("div", { class: "term-mode", role: "group", "aria-label": t("Vista") }, [viewBtn("terminal", t("Terminal")), viewBtn("conversation", t("Conversación"))]);
+  const viewBtn = (view, label, d) => h("button", { type: "button", "data-view": view, title: label, "aria-label": label, onpointerdown: (e) => e.preventDefault(), onclick: () => (view === "conversation" && geminiOf(conversation) ? unsupported() : saveView(view)) }, [icon(d), h("span", { class: "term-mode-text", text: label })]);
+  const modeBtns = h("div", { class: "term-mode", role: "group", "aria-label": t("Vista") }, [viewBtn("terminal", t("Terminal"), "M5 7l5 5-5 5M13 18h7"), viewBtn("conversation", t("Conversación"), "M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 20 12z")]);
   const conv = conversationView(conversation, { onUnsupported: () => unsupported(), send: (data) => panel.send(data), openTerminal: () => setView("terminal") });
   const head = [h("span", { class: "term-title" }, [dot, h("strong", { text: name }), h("span", { class: "term-sub" }, [activity, status])]), adjust, modeBtns, scrollBtns, profileControls(conversation, name)];
   if (onClose) head.push(h("button", { class: "btn subtle", type: "button", text: t("Cerrar"), onclick: onClose }));
