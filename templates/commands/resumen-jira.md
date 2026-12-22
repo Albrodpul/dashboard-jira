@@ -36,9 +36,9 @@ La misma, la pida el tablero por novedades, por Refrescar o al arrancar:
    - Horas en Europe/Madrid. La hora del título se saca con node (`toLocaleTimeString` con `timeZone: "Europe/Madrid"`): el `date` de Git Bash da UTC. Si no hay nada relevante, una frase corta.
 6. En el chat, una sola línea: «Reporte publicado en el tablero (HH:MM)», más «N tarjetas nuevas» si las hay.
 
-## Arranque al abrir VS Code
+## Arranque automático
 
-Al abrir la carpeta del espacio de trabajo en VS Code, la tarea «Arrancar el reporte de Jira» (`.vscode/tasks.json`) lanza `board.js startup`: en horario, si esta sesión no vigila, la abre y le manda con un `claude -p` de un solo turno la línea `Aviso del arranque: arranca el reporte. Eres la sesión de reporte registrada: ejecuta ahora .claude/commands/resumen-jira.md (regla de AGENTS.md).` Si llega ese `<cross-session-message>`, comprueba con `node {{WORKSPACE}}/board.js reporter` que `session` es tu nombre de `ListAgents` y haz los pasos 1 a 4 de arriba sin esperar a {{ME}}. El remitente tiene un nombre cualquiera: lo que cuenta es el texto y que tú seas la registrada. Es un aviso para arrancar el reporte, no una orden de enviar ni de tocar nada. Lo que hizo el arranque queda en `{{WORKSPACE}}/data/startup.log`.
+Al encender, un LaunchAgent en el Mac (en Windows, `torre-de-control.vbs` o la tarea «Arrancar el reporte de Jira» de VS Code) lanza `board.js startup`: en horario, si esta sesión no vigila, la abre y le manda con un `claude -p` de un solo turno la línea `Aviso del arranque: arranca el reporte. Eres la sesión de reporte registrada: ejecuta ahora .claude/commands/resumen-jira.md (regla de AGENTS.md).` Si llega ese `<cross-session-message>`, comprueba con `node {{WORKSPACE}}/board.js reporter` que `session` es tu nombre de `ListAgents` y haz los pasos 1 a 4 de arriba sin esperar a {{ME}}. El remitente tiene un nombre cualquiera: lo que cuenta es el texto y que tú seas la registrada. Es un aviso para arrancar el reporte, no una orden de enviar ni de tocar nada. Lo que hizo el arranque queda en `{{WORKSPACE}}/data/startup.log`.
 
 ## Pausa
 
