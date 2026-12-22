@@ -244,6 +244,10 @@ fn cut(v: Option<&Value>) -> String {
 }
 
 pub fn send_issues(list: &Value, area: &str) -> usize {
+    send_issues_via(list, area, "board")
+}
+
+pub fn send_issues_via(list: &Value, area: &str, via: &str) -> usize {
     mutate(|d| {
         if !d.get("sentry").is_some_and(|s| truthy(Some(s))) {
             d.insert("sentry".into(), json!({}));
@@ -282,7 +286,7 @@ pub fn send_issues(list: &Value, area: &str) -> usize {
             put("lastSeen", x.get("lastSeen").cloned());
             put("area", Some(Value::from(area)));
             put("state", Some(Value::from("approved")));
-            put("approvedVia", Some(Value::from("board")));
+            put("approvedVia", Some(Value::from(via)));
             put("at", Some(Value::from(now())));
             let rounds = prev.as_ref().and_then(|p| p.get("rounds")).and_then(Value::as_f64).filter(|r| *r != 0.0).unwrap_or(0.0) + 1.0;
             put("rounds", Some(crate::core::json::num(rounds)));
@@ -295,12 +299,36 @@ pub fn send_issues(list: &Value, area: &str) -> usize {
     })
 }
 
+pub fn unhandled(d: &Doc, issues: &[Value]) -> Vec<Value> {
+    let records = d.get("sentry").and_then(Value::as_object);
+    issues
+        .iter()
+        .filter(|x| {
+            let key = match x.get("id") {
+                Some(Value::String(s)) => s.clone(),
+                Some(other) => stringify(other),
+                None => return false,
+            };
+            let Some(prev) = records.and_then(|r| r.get(&key)) else { return true };
+            if prev.get("state").and_then(Value::as_str) != Some("sent") {
+                return false;
+            }
+            let at = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).and_then(crate::core::time::parse);
+            match (at(x, "lastSeen"), at(prev, "sentAt").or_else(|| at(prev, "at"))) {
+                (Some(seen), Some(sent)) => seen > sent,
+                _ => false,
+            }
+        })
+        .cloned()
+        .collect()
+}
+
 pub fn mark_sent(ids: &[String]) -> usize {
     mutate(|d| {
         let mut k = 0;
         for id in ids {
             let Some(x) = d.get("sentry").and_then(|s| s.get(id)).cloned() else { continue };
-            if x.get("state").and_then(Value::as_str) != Some("approved") || x.get("approvedVia").and_then(Value::as_str) != Some("board") {
+            if x.get("state").and_then(Value::as_str) != Some("approved") || !matches!(x.get("approvedVia").and_then(Value::as_str), Some("board" | "yolo")) {
                 continue;
             }
             let area = x.get("area").and_then(Value::as_str).unwrap_or("").to_string();
@@ -357,6 +385,23 @@ pub fn discard(id: &str) -> bool {
 mod tests {
     use super::*;
     use crate::testkit::fresh;
+
+    #[test]
+    fn yolo_picks_new_issues_and_ones_seen_again_after_being_handled() {
+        let d: Doc = serde_json::from_value(json!({ "sentry": {
+            "a": { "state": "approved", "at": "2026-12-20T10:00:00Z" },
+            "b": { "state": "sent", "sentAt": "2026-12-20T10:00:00Z" },
+            "c": { "state": "sent", "sentAt": "2026-12-20T10:00:00Z" }
+        } })).unwrap();
+        let issues = vec![
+            json!({ "id": "a", "lastSeen": "2026-12-21T10:00:00Z" }),
+            json!({ "id": "b", "lastSeen": "2026-12-19T10:00:00Z" }),
+            json!({ "id": "c", "lastSeen": "2026-12-21T10:00:00Z" }),
+            json!({ "id": "d", "lastSeen": "2026-12-21T10:00:00Z" }),
+        ];
+        let ids: Vec<String> = unhandled(&d, &issues).iter().map(|x| x["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ids, vec!["c", "d"]);
+    }
 
     #[test]
     fn issues_sent_to_a_session_are_approved_once_and_can_be_marked_sent_or_discarded() {

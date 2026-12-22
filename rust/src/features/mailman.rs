@@ -680,7 +680,7 @@ pub fn collect(d: &Doc, now_ms_opt: Option<i64>) -> Vec<Value> {
     }
     let mut sentry: Vec<(String, Value)> = Vec::new();
     for x in records_of(d, "sentry") {
-        if text(&x, "state") != "approved" || text(&x, "approvedVia") != "board" || !truthy(x.get("area")) || !due(x.get("delivery"), now) || !holds::check_area(d, &js(x.get("id")), area_of(&x), Some(now)).is_empty() {
+        if text(&x, "state") != "approved" || !matches!(text(&x, "approvedVia"), "board" | "yolo") || !truthy(x.get("area")) || !due(x.get("delivery"), now) || !holds::check_area(d, &js(x.get("id")), area_of(&x), Some(now)).is_empty() {
             continue;
         }
         let area = area_of(&x).to_string();
@@ -745,7 +745,7 @@ fn items_of(d: &Doc, job: &Value) -> Vec<Value> {
             }
             follow_up_errors(d).into_iter().filter(|e| has(e) && text(e, "state") == "approved" && matches!(text(e, "approvedVia"), "board" | "yolo")).collect()
         }
-        "sentry" => records_of(d, "sentry").into_iter().filter(|x| has(x) && text(x, "state") == "approved" && text(x, "approvedVia") == "board" && holds::check_area(d, &js(x.get("id")), area_of(x), None).is_empty()).collect(),
+        "sentry" => records_of(d, "sentry").into_iter().filter(|x| has(x) && text(x, "state") == "approved" && matches!(text(x, "approvedVia"), "board" | "yolo") && holds::check_area(d, &js(x.get("id")), area_of(x), None).is_empty()).collect(),
         "stop" => holds::pending_stop_notices(d, None).into_iter().filter(|e| ids.contains(&format!("{}|{}", js(e["task"].get("key")), js(e["restriction"].get("id"))))).collect(),
         "tidy" => tidies(d).into_iter().filter(|o| truthy(Some(o)) && has(o) && text(o, "status") == "approved" && !truthy(o.get("notifiedAt"))).collect(),
         "role" => vec![job.get("text").cloned().unwrap_or(Value::Null)],

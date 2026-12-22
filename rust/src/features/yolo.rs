@@ -28,6 +28,8 @@ static FAILED: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(|| Mutex::n
 static CREATING: LazyLock<Mutex<Option<JoinHandle<()>>>> = LazyLock::new(|| Mutex::new(None));
 static CREATE: LazyLock<Mutex<Option<CreateFn>>> = LazyLock::new(|| Mutex::new(None));
 static KICK_GENERATION: AtomicU64 = AtomicU64::new(0);
+static SENTRY_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+const SENTRY_EVERY_MS: i64 = 10 * 60000;
 
 fn log(line: &str) {
     crate::core::logfile::append_log(&DATA_DIR.join("yolo.log"), &format!("{} {line}\n", now()));
@@ -128,6 +130,52 @@ fn create_session(name: &str, t: &Value) -> Result<(u16, Value), String> {
     Ok((res.code, res.json().unwrap_or(json!({}))))
 }
 
+fn send_sentry() -> usize {
+    let now_at = now_ms();
+    if now_at - SENTRY_AT.load(Ordering::Relaxed) < SENTRY_EVERY_MS || !crate::features::sentry::sentry_available() {
+        return 0;
+    }
+    SENTRY_AT.store(now_at, Ordering::Relaxed);
+    let list = crate::features::sentry::list_issues(false);
+    let issues: Vec<Value> = list.get("issues").and_then(Value::as_array).cloned().unwrap_or_default();
+    let d = load();
+    let since = d.get("config").and_then(|c| c.get("yoloAt")).and_then(Value::as_str).and_then(crate::core::time::parse).unwrap_or(now_at);
+    let recent: Vec<Value> = issues.into_iter().filter(|x| x.get("lastSeen").and_then(Value::as_str).and_then(crate::core::time::parse).is_some_and(|t| t >= since)).collect();
+    let fresh = crate::features::sentry::unhandled(&d, &recent);
+    if fresh.is_empty() {
+        return 0;
+    }
+    let areas = crate::features::sentry::errors_areas();
+    let fallback = config::main_project().errors_area.clone().unwrap_or_default();
+    let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+    for x in fresh {
+        let area = x.get("owner").and_then(Value::as_str).and_then(|o| areas.get(o)).and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| fallback.clone());
+        if area.is_empty() {
+            continue;
+        }
+        match groups.iter_mut().find(|(a, _)| *a == area) {
+            Some((_, v)) => v.push(x),
+            None => groups.push((area, vec![x])),
+        }
+    }
+    let mut total = 0;
+    for (area, items) in groups {
+        if !crate::features::holds::check_area(&load(), "La sesión de errores", &area, None).is_empty() {
+            continue;
+        }
+        let n = crate::features::sentry::send_issues_via(&Value::Array(items.into_iter().take(50).collect()), &area, "yolo");
+        if n > 0 {
+            log(&format!("{n} errores de Sentry -> {area}"));
+            crate::server::state::open_if_closed(&area, None);
+            total += n;
+        }
+    }
+    if total > 0 {
+        crate::features::mailman::kick();
+    }
+    total
+}
+
 fn send_errors() -> usize {
     let Some(area) = config::main_project().errors_area.clone().filter(|a| !a.is_empty()) else { return 0 };
     let ids: Vec<String> = mutate(|x| {
@@ -209,6 +257,7 @@ pub fn tick() {
     if proposed {
         send_errors();
     }
+    send_sentry();
     let pending: Vec<Value> = d
         .get("tasks")
         .and_then(Value::as_object)

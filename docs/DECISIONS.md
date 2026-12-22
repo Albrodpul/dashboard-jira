@@ -369,3 +369,7 @@ The owner goes away and wants work to keep flowing without him: YOLO, a nightly 
   2. Done tasks not yet reviewed, with a Jira project and not manual, go to review with the same job as "Pasar a revisión" (`tasks::start_review`), after the deploy is queued.
   3. A Telegram message to the owner with what was deployed and what went to review, failures included, or that there was nothing.
 - Would stop being valid if the deploy flow stopped being "develop and production with a Z tag", or if done stopped meaning "finished and checked by the session's reviewer and tester".
+
+## YOLO sends Sentry errors too (2026-12-22)
+
+The owner asked that in YOLO (and so in vacation mode) Sentry errors go to the errors session by themselves, like follow-up errors already did. Every 10 minutes the YOLO tick reads the Sentry list (the same cached call as the Errors tab) and sends, to each owner project's errors session, the issues that were never handled or that were seen again after being marked sent (`approvedVia: "yolo"`, accepted wherever "board" was for Sentry). Only issues seen since YOLO was switched on (`config.yoloAt`) count: turning it on would otherwise dump weeks of old issues on the session at once (41 the day it was added); the old ones stay in the Errors tab to send by hand. Discarded issues and holds on the errors session are respected.
