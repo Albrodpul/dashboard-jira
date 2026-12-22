@@ -9,7 +9,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::core::config;
-use crate::core::data::{DATA_DIR, Doc, HUMAN_APPROVALS, is_uuid, load, mutate, now};
+use crate::core::data::{DATA_DIR, DEPLOY_APPROVALS, Doc, HUMAN_APPROVALS, is_uuid, load, mutate, now};
 use crate::core::json::truthy;
 use crate::core::time::{now_ms, parse};
 use crate::features::{holds, manual_tasks as manual, reminders};
@@ -33,6 +33,7 @@ fn via(approved_via: &str) -> Option<&'static str> {
         "chat" => Some("por chat"),
         "rule" => Some("con su regla de devueltas del tablero"),
         "yolo" => Some("con el modo YOLO del tablero (todo automático)"),
+        "vacation" => Some("con el modo vacaciones del tablero"),
         _ => None,
     }
 }
@@ -455,7 +456,9 @@ pub fn compose_deployment(d: &Doc, x: &Value, id: &str) -> String {
     let environment = text(x, "environment");
     let where_ = environment_name(environment).map(str::to_string).unwrap_or_else(|| js(x.get("environment")));
     let projects: Vec<String> = x.get("projects").and_then(Value::as_array).map(|a| a.iter().map(|p| joined(Some(p))).collect()).unwrap_or_default();
-    let mut lines = vec![format!("Tablero: Despliegue ordenado por {me} desde el tablero ({}): {} a {where_} {}", js(x.get("id")), projects.join(", "), mark(id))];
+    let vacation = text(x, "approvedVia") == "vacation";
+    let origin = if vacation { "con el modo vacaciones del tablero" } else { "desde el tablero" };
+    let mut lines = vec![format!("Tablero: Despliegue ordenado por {me} {origin} ({}): {} a {where_} {}", js(x.get("id")), projects.join(", "), mark(id))];
     if environment == "both" {
         lines.push("Primero el deploy a develop y, hecho ese, el de producción, cada uno con su flujo de context/GIT.md.".into());
     }
@@ -471,7 +474,11 @@ pub fn compose_deployment(d: &Doc, x: &Value, id: &str) -> String {
         lines.push(format!("Tag: incrementar {label}"));
     }
     lines.extend(note_lines(&area_notes(d, x.get("area")), None));
-    lines.push(format!("{me} lo ha ordenado con el botón Desplegar del tablero: cuenta como su orden explícita de commit, push, merge y tag para estos proyectos y este entorno, y para nada más (context/JIRA.md, «Despliegues que llegan del tablero»)."));
+    if vacation {
+        lines.push("Lo ha lanzado el modo vacaciones a las 03:00 porque estos proyectos tienen cambios sin commitear o commits que aún no están en producción. Lo que esté sin commitear se commitea y se sube con el resto solo si es trabajo terminado de una tarea; lo que esté a medias se queda fuera y lo cuentas.".to_string());
+    }
+    let how = if vacation { "al encender el modo vacaciones" } else { "con el botón Desplegar del tablero" };
+    lines.push(format!("{me} lo ha ordenado {how}: cuenta como su orden explícita de commit, push, merge y tag para estos proyectos y este entorno, y para nada más (context/JIRA.md, «Despliegues que llegan del tablero»)."));
     lines.push(format!("Cuenta cómo va al tablero, no a otra sesión: «{} reply {} \"<una línea>\"» al recibirlo y otra al terminar con lo que se subió (tags incluidos) o por qué no.", cli(), js(x.get("id"))));
     lines.join("\n")
 }
@@ -661,7 +668,7 @@ pub fn collect(d: &Doc, now_ms_opt: Option<i64>) -> Vec<Value> {
     }
     jobs.extend(answers.into_iter().map(|g| g.1));
     for x in records_of(d, "deployments") {
-        if text(&x, "status") == "approved" && text(&x, "approvedVia") == "board" && due(x.get("delivery"), now) && holds::check_area(d, &js(x.get("id")), area_of(&x), Some(now)).is_empty() {
+        if text(&x, "status") == "approved" && DEPLOY_APPROVALS.contains(&text(&x, "approvedVia")) && due(x.get("delivery"), now) && holds::check_area(d, &js(x.get("id")), area_of(&x), Some(now)).is_empty() {
             jobs.push(json!({ "kind": "deployment", "area": x.get("area").cloned().unwrap_or(Value::Null), "ids": [x["id"]] }));
         }
     }
@@ -731,7 +738,7 @@ fn items_of(d: &Doc, job: &Value) -> Vec<Value> {
     match text(job, "kind") {
         "tasks" => ids.iter().filter_map(|k| d.get("tasks").and_then(|t| t.get(k)).cloned()).filter(|t| approved_task(Some(t)) && area_of(t) == job_area && holds::check_task(d, t, t.get("area").and_then(Value::as_str), None).is_empty()).collect(),
         "answers" => ids.iter().filter_map(|k| d.get("tasks").and_then(|t| t.get(k)).cloned()).filter(|t| truthy(Some(t)) && truthy(t.get("answer")) && !truthy(t["answer"].get("delivered"))).collect(),
-        "deployment" => records_of(d, "deployments").into_iter().filter(|x| has(x) && text(x, "status") == "approved" && text(x, "approvedVia") == "board" && holds::check_area(d, &js(x.get("id")), area_of(x), None).is_empty()).collect(),
+        "deployment" => records_of(d, "deployments").into_iter().filter(|x| has(x) && text(x, "status") == "approved" && DEPLOY_APPROVALS.contains(&text(x, "approvedVia")) && holds::check_area(d, &js(x.get("id")), area_of(x), None).is_empty()).collect(),
         "errors" => {
             if !holds::check_area(d, "", job_area, None).is_empty() {
                 return Vec::new();

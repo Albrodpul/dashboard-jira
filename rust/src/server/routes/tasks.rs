@@ -503,17 +503,23 @@ pub fn handle_reviewed_all(input: &Value) -> Res {
     if list.is_empty() {
         return error_res(400, "no hay tareas hechas sin pasar a revisión");
     }
+    match start_review(list) {
+        Ok((id, total, _)) => send(202, &json!({ "id": id, "total": total })),
+        Err(e) => error_res(409, &e),
+    }
+}
+
+pub fn start_review(list: Vec<String>) -> Result<(i64, usize, std::thread::JoinHandle<()>), String> {
     let mut job = REVIEW_JOB.lock().unwrap_or_else(|p| p.into_inner());
     if truthy(Some(&job)) && !is_true(&job, "finishedAt") {
         let done = job["done"].as_array().map(|a| a.len()).unwrap_or(0);
-        let message = format!("ya se están pasando ({} de {})", done, js_string(job.get("total")));
-        return error_res(409, &message);
+        return Err(format!("ya se están pasando ({} de {})", done, js_string(job.get("total"))));
     }
     let id = now_ms();
     let total = list.len();
     *job = json!({ "id": id, "total": total, "done": [], "failed": [], "startedAt": now(), "finishedAt": null });
     drop(job);
-    std::thread::spawn(move || {
+    let handle = std::thread::spawn(move || {
         for k in &list {
             let r = review_one(k);
             let mut job = REVIEW_JOB.lock().unwrap_or_else(|p| p.into_inner());
@@ -532,7 +538,7 @@ pub fn handle_reviewed_all(input: &Value) -> Res {
         };
         crate::server::push::send_push("tasks", false, Some(&text));
     });
-    send(202, &json!({ "id": id, "total": total }))
+    Ok((id, total, handle))
 }
 
 pub fn review_job_state() -> Value {
@@ -598,13 +604,23 @@ pub fn handle_config(input: &Value) -> Res {
                 None => c.shift_remove("yoloStartAt"),
             };
         }
+        if has("vacation") {
+            let on = is_true(input, "vacation");
+            c.insert("vacation".into(), json!(on));
+            c.insert("vacationAt".into(), if on { json!(now()) } else { Value::Null });
+            if on && !truthy(c.get("yolo")) {
+                c.insert("yolo".into(), json!(true));
+                c.insert("yoloAt".into(), json!(now()));
+                c.shift_remove("yoloStartAt");
+            }
+        }
         if has("paused") {
             let on = is_true(input, "paused");
             c.insert("paused".into(), json!(on));
             c.insert("pausedAt".into(), if on { json!(now()) } else { Value::Null });
         }
     });
-    if is_true(input, "yolo") {
+    if is_true(input, "yolo") || is_true(input, "vacation") {
         crate::features::yolo::kick();
     }
     if input.get("paused") == Some(&Value::Bool(false)) {

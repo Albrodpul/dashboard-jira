@@ -1,5 +1,5 @@
-import { h, state, toast, render, requestOrFail } from "../lib/base.js";
-import { t, LOCALE } from "../lib/i18n.js";
+import { h, state, toast, render, requestOrFail, refresh } from "../lib/base.js";
+import { t, tn, LOCALE } from "../lib/i18n.js";
 
 export function batteryLevel(bat) {
   if (!bat) return "";
@@ -37,7 +37,8 @@ export function batteryBadge(bat, label = "Mac") {
   ]);
 }
 
-export const MOON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+export const COFFEE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z"/><path d="M6 2v2M10 2v2M14 2v2"/></svg>';
+export const PALM = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8c0-2.76-2.46-5-5.5-5S2 5.24 2 8h2l1-1 1 1h4"/><path d="M13 7.14A5.82 5.82 0 0 1 16.5 6c3.04 0 5.5 2.24 5.5 5h-3l-1-1-1 1h-3"/><path d="M5.89 9.71c-2.15 2.15-2.3 5.47-.35 7.43l4.24-4.25.7-.7.71-.71 2.12-2.12c-1.95-1.96-5.27-1.8-7.42.35"/><path d="M11 15.5c.5 2.5-.17 4.5-1 6.5h4c2-5.5-.5-12-1-14"/></svg>';
 
 export function nextWake(wake) {
   const [hh, mm] = (wake || "06:00").split(":").map(Number);
@@ -67,14 +68,53 @@ export function setStayAwake(mp, on) {
   });
 }
 
-export function stayAwakeButton() {
+export function stayAwakeLabel(mp) {
+  const until = awakeUntil(mp);
+  const label = until ? t("Mac despierto hasta el {when}. Pulsa para volver al horario.", { when: wakeLabel(until) }) : t("Mac despierto esta noche: pulsa para que no se duerma hasta la próxima hora de despertar (si es viernes, hasta el lunes).");
+  return state.config && state.config.vacation ? `${label} ${t("El modo vacaciones ya lo mantiene despierto.")}` : label;
+}
+
+export function vacationLabel() {
+  const on = !!(state.config && state.config.vacation);
+  return on
+    ? t("Modo vacaciones activo: YOLO siempre encendido, el Mac despierto y, cada noche a las 03:00, despliegue de lo que tenga cambios y las tareas hechas a revisión. Pulsa para apagarlo.")
+    : t("Modo vacaciones: deja YOLO siempre encendido y el Mac despierto y, cada noche a las 03:00, despliega a develop y producción (versión Z) los proyectos con cambios y pasa a revisión, en el tablero y en Jira, las tareas hechas. Te lo cuenta por Telegram.");
+}
+
+export function toggleVacation() {
+  const on = !(state.config && state.config.vacation);
+  if (on) {
+    const pending = state.config && state.config.yolo ? 0 : (state.tasks || []).filter((x) => x.status === "pending").length;
+    const yolo = pending ? ` ${tn(pending, "Enciende el modo YOLO: la tarea de Pendientes se enviará ya.", "Enciende el modo YOLO: las {n} tareas de Pendientes se enviarán ya.")}` : "";
+    if (!window.confirm(`${t("¿Activar el modo vacaciones? Cada noche a las 03:00 desplegará a develop y producción lo que tenga cambios y pasará a revisión en Jira las tareas hechas.")}${yolo}`)) return Promise.resolve();
+  }
+  return requestOrFail("/api/config", { vacation: on }).then(() => {
+    toast(on ? t("Modo vacaciones activo. YOLO queda encendido y el Mac no se dormirá.") : t("Modo vacaciones apagado. YOLO sigue como estaba; apágalo aparte si quieres."));
+    return refresh(true);
+  });
+}
+
+export function vacationButton(cls) {
+  const on = !!(state.config && state.config.vacation);
+  const label = vacationLabel();
+  const b = h("button", { class: `${cls}${on ? " on" : ""}`, type: "button", title: label, "aria-label": label, "aria-pressed": String(on) });
+  b.innerHTML = PALM;
+  b.addEventListener("click", () => {
+    b.disabled = true;
+    toggleVacation()
+      .catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message })))
+      .finally(() => (b.disabled = false));
+  });
+  return b;
+}
+
+export function stayAwakeButton(cls = "stay-awake") {
   const mp = state.cluster && state.cluster.macPower;
   if (!mp || mp.allowed === null) return null;
   const until = awakeUntil(mp);
-  const label = until ? t("Despierto hasta el {when}. Pulsa para volver al horario.", { when: wakeLabel(until) }) : t("Esta noche no se duerme: pulsa para dejar el Mac despierto hasta la próxima hora de despertar.");
-  const b = h("button", { class: `stay-awake${until ? " on" : ""}`, type: "button", title: label, "aria-label": label, "aria-pressed": String(!!until) });
-  b.innerHTML = MOON;
-  b.appendChild(h("span", { class: "stay-awake-text", text: until ? t("Despierto") : t("Noche") }));
+  const label = stayAwakeLabel(mp);
+  const b = h("button", { class: `${cls}${until ? " on" : ""}`, type: "button", title: label, "aria-label": label, "aria-pressed": String(!!until) });
+  b.innerHTML = COFFEE;
   b.addEventListener("click", () => {
     b.disabled = true;
     setStayAwake(mp, !until).catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message }))).finally(() => (b.disabled = false));

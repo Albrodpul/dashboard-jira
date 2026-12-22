@@ -72,6 +72,10 @@ pub fn stay_awake_until() -> Option<String> {
     crate::core::time::parse(&until).filter(|t| *t > now_ms()).map(|_| until)
 }
 
+pub fn kept_awake() -> bool {
+    stay_awake_until().is_some() || crate::features::vacation::active()
+}
+
 pub fn set_stay_awake(until: Option<&str>) -> Value {
     mutate(|d| {
         let mut config = d.get("config").filter(|c| truthy(Some(c))).and_then(Value::as_object).cloned().unwrap_or_default();
@@ -188,7 +192,7 @@ pub fn tick() {
     let clock = crate::core::hours::clock();
     let s = schedule();
     let (wake, sleep) = (field(&s, "wake"), field(&s, "sleep"));
-    let weekly_off = s["weeklyOff"].as_bool().unwrap_or(true) && stay_awake_until().is_none();
+    let weekly_off = s["weeklyOff"].as_bool().unwrap_or(true) && !kept_awake();
     let mut st = read_state();
     let today = madrid_now().day;
     let key = format!("{wake}-{sleep}-{}", if weekly_off { "off" } else { "on" });
@@ -205,7 +209,7 @@ pub fn tick() {
         }
     }
     let primary = crate::cluster::cluster::is_primary();
-    let overtime = (truthy(crate::core::hours::overtime().as_ref()) && primary) || stay_awake_until().is_some();
+    let overtime = (truthy(crate::core::hours::overtime().as_ref()) && primary) || kept_awake();
     let awake = in_window(&clock) || overtime;
     let bat = battery();
     let nearly_empty = bat.as_ref().is_some_and(|b| !truthy(b.get("onAC")) && !truthy(b.get("charging")) && b.get("percent").and_then(Value::as_f64).is_some_and(|p| p < 10.0));

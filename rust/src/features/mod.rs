@@ -26,6 +26,7 @@ pub mod speech;
 pub mod stuck;
 pub mod telegram;
 pub mod tunnel;
+pub mod vacation;
 pub mod voice;
 pub mod watchdog;
 pub mod yolo;

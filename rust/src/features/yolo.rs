@@ -199,6 +199,9 @@ pub fn tick() {
     if start_if_due(&d) {
         d = load();
     }
+    if crate::features::vacation::keep_yolo_on() {
+        d = load();
+    }
     if !on(&d) {
         return;
     }

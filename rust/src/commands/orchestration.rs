@@ -1,7 +1,7 @@
 //! Port of src/commands/orchestration.js.
 use crate::commands::args::{Args, assign, encode_uri_component, is_one_of, json, json_of, list_mut, list_of, madrid_hour_minute, obj, or, parse_json, slice_chars, str_of, text, ME};
 use crate::core::config::{self, main_project};
-use crate::core::data::{Doc, HUMAN_APPROVALS, is_empty_report, load, mark_counted, mutate, now, read_stdin};
+use crate::core::data::{DEPLOY_APPROVALS, Doc, HUMAN_APPROVALS, is_empty_report, load, mark_counted, mutate, now, read_stdin};
 use crate::core::json::{stringify, truthy};
 use crate::features::holds;
 use crate::server::push::send_push;
@@ -65,7 +65,7 @@ pub fn dispatches(_args: &Args) -> Result<i32, String> {
         .cloned()
         .unwrap_or_default()
         .iter()
-        .filter(|x| x.get("status").and_then(Value::as_str) == Some("approved") && x.get("approvedVia").and_then(Value::as_str) == Some("board") && holds::check_area(&d, &text(x.get("id")), str_of(x, "area"), None).is_empty())
+        .filter(|x| x.get("status").and_then(Value::as_str) == Some("approved") && is_one_of(x.get("approvedVia"), &DEPLOY_APPROVALS) && holds::check_area(&d, &text(x.get("id")), str_of(x, "area"), None).is_empty())
         .map(|x| obj(vec![("id", x.get("id").cloned()), ("projects", x.get("projects").cloned()), ("environment", x.get("environment").cloned()), ("version", x.get("version").cloned()), ("area", x.get("area").cloned()), ("delivery", Some(or(x.get("delivery"), Some(&Value::Null)).unwrap())), ("destination", Some(destination(&s, x.get("area"))))]))
         .collect();
     for t in tasks.iter_mut() {
@@ -179,7 +179,7 @@ pub fn deployment_update(args: &Args) -> Result<i32, String> {
             return format!("un despliegue solo lo ordena o lo cancela {}, en el tablero", *ME);
         }
         let to_sent = status.and_then(Value::as_str) == Some("sent");
-        if to_sent && !(x.get("status").and_then(Value::as_str) == Some("approved") && x.get("approvedVia").and_then(Value::as_str) == Some("board")) {
+        if to_sent && !(x.get("status").and_then(Value::as_str) == Some("approved") && is_one_of(x.get("approvedVia"), &DEPLOY_APPROVALS)) {
             return format!("{a} no está esperando envío: no se puede marcar como enviado");
         }
         if to_sent {

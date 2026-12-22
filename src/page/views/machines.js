@@ -1,5 +1,5 @@
 import { state, h, button, when, toast, requestOrFail, render, empty, showing } from "../lib/base.js";
-import { batteryIcon, batteryText, awakeUntil, wakeLabel, setStayAwake } from "../components/battery.js";
+import { batteryIcon, batteryText, awakeUntil, wakeLabel, setStayAwake, toggleVacation } from "../components/battery.js";
 import { t } from "../lib/i18n.js";
 import { group, row as srow, toggle, note } from "../components/settings-ui.js";
 import { quotaRows } from "../components/report.js";
@@ -182,6 +182,21 @@ export function renderMachines(root) {
 
 export function renderSchedule(root) {
   root.appendChild(workSchedule());
+  root.appendChild(vacationGroup());
+}
+
+function vacationGroup() {
+  const on = !!(state.config && state.config.vacation);
+  const sw = toggle(on, (checked, box) => {
+    box.checked = on;
+    box.disabled = true;
+    toggleVacation()
+      .catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message })))
+      .finally(() => (box.disabled = false));
+  }, t("Modo vacaciones"));
+  const last = state.config && state.config.vacationLastRun;
+  const desc = [t("Para cuando no estás: deja YOLO siempre encendido y el Mac despierto y, cada noche a las 03:00, despliega a develop y producción (versión Z) los proyectos con cambios y pasa a revisión, en el tablero y en Jira, las tareas hechas. Te lo cuenta por Telegram."), on && last ? t("Última pasada: la noche del {day}.", { day: last }) : ""].filter(Boolean).join(" ");
+  return group(t("Vacaciones"), [srow(t("Modo vacaciones"), desc, sw)], { foot: t("También con la palmera de la barra de arriba. Al apagarlo, YOLO se queda como esté.") });
 }
 
 export function renderClaude(root) {
@@ -260,7 +275,7 @@ function stayAwakeRow(mp) {
     box.disabled = true;
     setStayAwake(mp, checked).finally(() => (box.disabled = false));
   }, t("Esta noche no se duerme"));
-  const desc = until ? t("Despierto hasta el {when}. Apágalo para volver al horario.", { when: wakeLabel(until) }) : t("Lo deja despierto hasta la próxima hora de despertar (si es viernes, hasta el lunes). También con «Esta noche» de la barra de arriba.");
+  const desc = until ? t("Despierto hasta el {when}. Apágalo para volver al horario.", { when: wakeLabel(until) }) : t("Lo deja despierto hasta la próxima hora de despertar (si es viernes, hasta el lunes). También con la taza de café de la barra de arriba.");
   return srow(t("Esta noche no se duerme"), desc, sw);
 }
 

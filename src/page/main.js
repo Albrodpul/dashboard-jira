@@ -1,4 +1,4 @@
-import { state, h, post, switchView, setRender, setRefresh, empty, reviewer, button, SETTINGS, openSettings, toast } from "./lib/base.js";
+import { state, h, post, switchView, setRender, setRefresh, empty, reviewer, button, SETTINGS, openSettings } from "./lib/base.js";
 import { paintSettings, settingsButton, lastSection, GEAR } from "./components/settings.js";
 import { syncPush } from "./views/notifications.js";
 import { renderTasks, renderToday, renderBoard, boardSearch } from "./views/tasks.js";
@@ -12,7 +12,7 @@ import { renderFollowUp } from "./views/follow-up.js";
 import { renderReport, updateStamp, mountHeader, quotaBlock, tokenBanner, overtimeBanner, yoloBanner } from "./components/report.js";
 import { renderHome, homeAlerts, stuckBanners, watchdogBanners, alarmBanners } from "./views/home.js";
 import { renderDaily } from "./views/daily.js";
-import { batteryBadge, stayAwakeButton, MOON, awakeUntil, wakeLabel, setStayAwake } from "./components/battery.js";
+import { batteryBadge, stayAwakeButton, vacationButton } from "./components/battery.js";
 import { renderLearning } from "./views/learning.js";
 import { renderSentry } from "./views/sentry.js";
 import { renderFind, searchBox } from "./views/find.js";
@@ -296,6 +296,10 @@ function renderMore(root, waitingDeploys, errors) {
 
 function toggleYolo() {
   const on = !(state.config && state.config.yolo);
+  if (!on && state.config && state.config.vacation) {
+    if (!window.confirm(t("El modo vacaciones mantiene YOLO encendido. ¿Apagar los dos?"))) return;
+    return post("/api/config", { yolo: false, vacation: false }, t("Modo vacaciones y modo YOLO apagados: las tareas nuevas esperan a que pulses Hacer."));
+  }
   const pending = (state.tasks || []).filter((x) => x.status === "pending").length;
   if (on && pending && !window.confirm(tn(pending, "Hay {n} tarea en Pendientes: se enviará ya. ¿Activar el modo YOLO?", "Hay {n} tareas en Pendientes: se enviarán ya. ¿Activar el modo YOLO?"))) return;
   post("/api/config", { yolo: on }, on ? t("Modo YOLO activo: cada tarea pendiente va sola a su sesión (si no tiene, el tablero la crea) y cada posible error del seguimiento, a la sesión de errores.") : t("Modo YOLO apagado: las tareas nuevas esperan a que pulses Hacer."));
@@ -396,8 +400,9 @@ function paint() {
   }
   if (!mobile) {
     right.appendChild(activityButton());
-    const night = nightButton();
+    const night = stayAwakeButton("btn top-btn top-icon night-toggle");
     if (night) right.appendChild(night);
+    if (hasModule("jira")) right.appendChild(vacationButton("btn top-btn top-icon vacation-toggle"));
     if (hasModule("jira")) right.appendChild(yoloButton());
     right.appendChild(settingsButton("btn top-settings"));
   }
@@ -406,7 +411,7 @@ function paint() {
     const old = brand.querySelector(".mobile-battery");
     if (old) old.remove();
     const small = batteryBadge(c && c.macPower && c.macPower.battery, null);
-    brand.appendChild(h("span", { class: "mobile-battery" }, [small, stayAwakeButton(), quotaBlock()]));
+    brand.appendChild(h("span", { class: "mobile-battery" }, [small, stayAwakeButton(), hasModule("jira") ? vacationButton("stay-awake vacation-toggle") : null, quotaBlock()]));
   }
   paintProjectPicker();
   document.querySelector(".app").setAttribute("data-jira", hasModule("jira") ? "on" : "off");
@@ -603,20 +608,6 @@ function activityButton() {
     title: reportHidden ? t("Enseñar la última actividad de Jira y GitHub") : t("Ocultar la última actividad"),
     onclick: () => setReportHidden(!reportHidden),
   });
-}
-function nightButton() {
-  const mp = state.cluster && state.cluster.macPower;
-  if (!mp || mp.allowed === null) return null;
-  const until = awakeUntil(mp);
-  const b = iconButton(`btn top-btn night-toggle${until ? " on" : ""}`, MOON, until ? t("Despierto") : t("Esta noche"), {
-    "aria-pressed": String(!!until),
-    title: until ? t("Despierto hasta el {when}. Pulsa para volver al horario.", { when: wakeLabel(until) }) : t("Esta noche no se duerme: pulsa para dejar el Mac despierto hasta la próxima hora de despertar."),
-  });
-  b.addEventListener("click", () => {
-    b.disabled = true;
-    setStayAwake(mp, !until).catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message }))).finally(() => (b.disabled = false));
-  });
-  return b;
 }
 function yoloButton() {
   const on = !!(state.config && state.config.yolo);

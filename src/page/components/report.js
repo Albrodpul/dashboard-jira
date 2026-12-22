@@ -214,13 +214,14 @@ export function yoloBanner() {
   const btn = h("button", { type: "button", class: "btn", text: t("Apagar") });
   btn.onclick = () => {
     btn.disabled = true;
-    post("/api/config", { yolo: false }, t("Modo YOLO apagado: las tareas nuevas esperan a que pulses Hacer."));
+    if (state.config.vacation && !window.confirm(t("El modo vacaciones mantiene YOLO encendido. ¿Apagar los dos?"))) return (btn.disabled = false);
+    post("/api/config", state.config.vacation ? { yolo: false, vacation: false } : { yolo: false }, state.config.vacation ? t("Modo vacaciones y modo YOLO apagados: las tareas nuevas esperan a que pulses Hacer.") : t("Modo YOLO apagado: las tareas nuevas esperan a que pulses Hacer."));
   };
   const from = Date.parse(state.config.yoloAt || "") || 0;
   const sent = (state.tasks || []).filter((x) => x.approvedVia === "yolo" && (Date.parse(x.decidedAt || "") || 0) >= from).length;
   const power = h("span", { class: "power", title: t("Tareas enviadas solas desde que lo encendiste: {n}", { n: sent }) }, [h("small", { text: t("Nivel de poder") }), h("b", { text: ((sent + 1) * 1000).toLocaleString(LOCALE) })]);
-  const since = state.config.yoloAt ? t("Modo YOLO activo desde las {time}", { time: when(state.config.yoloAt) }) : t("Modo YOLO activo");
-  return h("div", { class: "token-banner overtime-banner on yolo-banner", role: "status" }, [h("div", {}, [h("strong", { text: since }), h("span", { text: t("Las tareas pendientes van solas a su sesión (si no tienen, el tablero crea una con el nombre del epic) y los posibles errores del seguimiento, a la sesión de errores.") })]), power, btn]);
+  const since = state.config.vacation ? t("Modo vacaciones activo") : state.config.yoloAt ? t("Modo YOLO activo desde las {time}", { time: when(state.config.yoloAt) }) : t("Modo YOLO activo");
+  return h("div", { class: "token-banner overtime-banner on yolo-banner", role: "status" }, [h("div", {}, [h("strong", { text: since }), h("span", { text: [t("Las tareas pendientes van solas a su sesión (si no tienen, el tablero crea una con el nombre del epic) y los posibles errores del seguimiento, a la sesión de errores."), state.config.vacation ? t("Cada noche a las 03:00 se despliega lo que tenga cambios y las tareas hechas pasan a revisión.") : ""].join(" ").trim() })]), power, btn]);
 }
 
 export function tokenBanner(goTo) {

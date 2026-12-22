@@ -192,7 +192,7 @@ pub fn resting(t: Option<&Clock>) -> bool {
         Some(t) => t.weekend,
         None => clock().weekend,
     };
-    weekend && crate::core::json::truthy(crate::features::mac_power::schedule().get("weeklyOff")) && overtime().is_none()
+    weekend && crate::core::json::truthy(crate::features::mac_power::schedule().get("weeklyOff")) && overtime().is_none() && !crate::features::vacation::active()
 }
 
 #[cfg(test)]

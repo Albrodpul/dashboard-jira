@@ -24,7 +24,8 @@ pub static BASE_URL: LazyLock<String> = LazyLock::new(|| format!("http://127.0.0
 
 pub const STATUSES: [&str; 7] = ["pending", "approved", "sent", "waiting", "partial", "done", "ignored"];
 pub const IN_SESSION: [&str; 4] = ["sent", "waiting", "partial", "done"];
-pub const HUMAN_APPROVALS: [&str; 4] = ["board", "chat", "rule", "yolo"];
+pub const HUMAN_APPROVALS: [&str; 5] = ["board", "chat", "rule", "yolo", "vacation"];
+pub const DEPLOY_APPROVALS: [&str; 2] = ["board", "vacation"];
 
 pub fn is_uuid(s: &str) -> bool {
     static RE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$").unwrap());

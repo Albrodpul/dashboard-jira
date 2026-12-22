@@ -1,0 +1,332 @@
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use crate::core::config::{self, Project};
+use crate::core::data::{DATA_DIR, Doc, load, mutate, now, read_key};
+use crate::core::json::truthy;
+use crate::core::time::Clock;
+
+pub const RUN_AT_MIN: u32 = 3 * 60;
+const WINDOW_MIN: u32 = 3 * 60;
+const PRODUCTION_BRANCHES: [&str; 2] = ["master", "main"];
+
+fn log(line: &str) {
+    crate::core::logfile::append_log(&DATA_DIR.join("vacation.log"), &format!("{} {line}\n", now()));
+}
+
+pub fn on(d: &Doc) -> bool {
+    truthy(d.get("config").and_then(|c| c.get("vacation")))
+}
+
+pub fn active() -> bool {
+    read_key("config").is_some_and(|c| truthy(c.get("vacation")))
+}
+
+pub fn last_run(d: &Doc) -> Option<String> {
+    d.get("config").and_then(|c| c.get("vacationLastRun")).and_then(Value::as_str).map(str::to_string)
+}
+
+pub fn due(on: bool, primary: bool, clock: &Clock, last: Option<&str>) -> bool {
+    on && primary && clock.min >= RUN_AT_MIN && clock.min < RUN_AT_MIN + WINDOW_MIN && last != Some(clock.day.as_str())
+}
+
+pub fn keep_yolo_on() -> bool {
+    let turned = mutate(|d| {
+        if !on(d) || truthy(d.get("config").and_then(|c| c.get("yolo"))) {
+            return false;
+        }
+        if let Some(c) = d.get_mut("config").and_then(Value::as_object_mut) {
+            c.insert("yolo".into(), json!(true));
+            c.insert("yoloAt".into(), json!(now()));
+            c.shift_remove("yoloStartAt");
+        }
+        true
+    });
+    if turned {
+        log("modo YOLO apagado con el modo vacaciones encendido: se vuelve a encender");
+    }
+    turned
+}
+
+fn git(dir: &Path, args: &[&str], timeout_ms: u64) -> Option<String> {
+    let mut all: Vec<String> = vec!["-C".into(), dir.to_string_lossy().to_string()];
+    all.extend(args.iter().map(|s| s.to_string()));
+    let o = crate::core::platform::run_output("git", &all, timeout_ms, None, &[("GIT_TERMINAL_PROMPT", "0")]);
+    o.ok.then_some(o.stdout)
+}
+
+fn has_ref(dir: &Path, r: &str) -> bool {
+    git(dir, &["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")], 10_000).is_some()
+}
+
+fn ahead(dir: &Path, base: &str, head: &str) -> usize {
+    git(dir, &["rev-list", "--count", &format!("{base}..{head}")], 10_000).and_then(|o| o.trim().parse().ok()).unwrap_or(0)
+}
+
+pub fn pending_changes(dir: &Path, develop: &str, production: Option<&str>, fetch: bool) -> Result<Option<String>, String> {
+    if !dir.join(".git").exists() {
+        return Err(format!("{} no es un repositorio git", dir.display()));
+    }
+    let status = git(dir, &["status", "--porcelain"], 30_000).ok_or("git status falló")?;
+    if !status.trim().is_empty() {
+        return Ok(Some(format!("{} ficheros sin commitear", status.lines().count())));
+    }
+    if fetch && git(dir, &["fetch", "--quiet", "origin"], 90_000).is_none() {
+        log(&format!("{}: git fetch falló, comparo con lo que ya había bajado", dir.display()));
+    }
+    let names: Vec<&str> = production.map(|p| vec![p]).unwrap_or_else(|| PRODUCTION_BRANCHES.to_vec());
+    let base = names.iter().flat_map(|n| [format!("origin/{n}"), n.to_string()]).find(|r| has_ref(dir, r));
+    let Some(base) = base else { return Err("no encuentro la rama de producción".into()) };
+    let mut most = 0;
+    for head in [develop.to_string(), format!("origin/{develop}")] {
+        if has_ref(dir, &head) {
+            most = most.max(ahead(dir, &base, &head));
+        }
+    }
+    Ok((most > 0).then(|| format!("{most} commits de {develop} sin subir a producción")))
+}
+
+pub fn folder_of(p: &Project, target: &Value) -> Option<PathBuf> {
+    let root = p.root.as_ref()?;
+    let id = target.get("id").and_then(Value::as_str)?;
+    let rel = target.get("folder").and_then(Value::as_str).filter(|f| !f.is_empty()).unwrap_or(id);
+    Some(config::normalize(&root.join(rel)))
+}
+
+fn branch(target: &Value, env: &str) -> Option<String> {
+    target.get("branches").and_then(|b| b.get(env)).and_then(Value::as_str).filter(|b| !b.is_empty()).map(str::to_string)
+}
+
+pub fn changed_projects(p: &Project, fetch: bool) -> (Vec<String>, Vec<String>) {
+    let mut changed = Vec::new();
+    let mut notes = Vec::new();
+    for target in &p.deploy_targets {
+        let id = target.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let Some(dir) = folder_of(p, target) else { continue };
+        let develop = branch(target, "develop").unwrap_or_else(|| "develop".into());
+        match pending_changes(&dir, &develop, branch(target, "production").as_deref(), fetch) {
+            Ok(Some(why)) => {
+                log(&format!("{id}: hay cambios ({why})"));
+                changed.push(id);
+            }
+            Ok(None) => log(&format!("{id}: sin cambios")),
+            Err(e) => {
+                log(&format!("{id}: no se pudo mirar ({e})"));
+                notes.push(format!("{id}: {e}"));
+            }
+        }
+    }
+    (changed, notes)
+}
+
+fn deploy(changed: Vec<String>) -> Result<Option<Value>, String> {
+    if changed.is_empty() {
+        return Ok(None);
+    }
+    let routes = crate::sessions::registry::load_routes();
+    let Some(area) = crate::server::state::deployer_area(&routes) else { return Err("no hay sesión que despliegue".into()) };
+    crate::server::routes::operations::queue_deployment(changed, "both", json!("z"), &area, "vacation").map(Some).map_err(|(_, e)| e)
+}
+
+fn reviewable(d: &Doc) -> Vec<String> {
+    let main = config::main_project().id.clone();
+    let mut keys: Vec<String> = d
+        .get("tasks")
+        .and_then(Value::as_object)
+        .map(|o| {
+            o.iter()
+                .filter(|(_, t)| t.get("status").and_then(Value::as_str) == Some("done") && !truthy(t.get("reviewedAt")) && !crate::features::manual_tasks::is_manual(t))
+                .filter(|(_, t)| {
+                    let project = t.get("project").and_then(Value::as_str).filter(|p| !p.is_empty()).unwrap_or(&main);
+                    config::project(project).is_some_and(|p| p.jira.is_some())
+                })
+                .map(|(k, _)| k.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    keys.sort();
+    keys
+}
+
+fn review() -> Result<(Vec<String>, Vec<String>), String> {
+    let keys = reviewable(&load());
+    if keys.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let (id, _, handle) = crate::server::routes::tasks::start_review(keys)?;
+    let _ = handle.join();
+    let job = crate::server::routes::tasks::review_job_state();
+    if job.get("id").and_then(Value::as_i64) != Some(id) {
+        return Err("otro paso a revisión pisó este".into());
+    }
+    let done = job.get("done").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let failed = job
+        .get("failed")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().map(|f| format!("{} ({})", f.get("key").and_then(Value::as_str).unwrap_or(""), f.get("error").and_then(Value::as_str).unwrap_or(""))).collect())
+        .unwrap_or_default();
+    Ok((done, failed))
+}
+
+pub fn run_night(fetch: bool) -> String {
+    let p = config::main_project();
+    let mut lines = vec!["Modo vacaciones, pasada de las 03:00:".to_string()];
+    let (changed, notes) = changed_projects(p, fetch);
+    match deploy(changed) {
+        Ok(Some(x)) => {
+            let projects: Vec<String> = x.get("projects").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+            let id = x.get("id").and_then(Value::as_str).unwrap_or("");
+            log(&format!("despliegue {id} en cola: {}", projects.join(", ")));
+            lines.push(format!("- Despliegue {id} a develop y producción (versión Z): {}.", projects.join(", ")));
+        }
+        Ok(None) => {
+            log("ningún proyecto con cambios: no se despliega");
+            lines.push("- Nada que desplegar: ningún proyecto tiene cambios.".into());
+        }
+        Err(e) => {
+            log(&format!("no se pudo poner el despliegue en cola: {e}"));
+            lines.push(format!("- No se ha desplegado: {e}."));
+        }
+    }
+    if !notes.is_empty() {
+        lines.push(format!("- Sin mirar: {}.", notes.join("; ")));
+    }
+    let review_status = p.statuses.as_ref().map(|s| s.review.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "revisión".into());
+    match review() {
+        Ok((done, failed)) if done.is_empty() && failed.is_empty() => {
+            log("ninguna tarea hecha por pasar a revisión");
+            lines.push("- Ninguna tarea hecha por pasar a revisión.".into());
+        }
+        Ok((done, failed)) => {
+            log(&format!("a {review_status}: {}; fallaron: {}", done.join(", "), failed.join(", ")));
+            if !done.is_empty() {
+                lines.push(format!("- A {review_status} en el tablero y en Jira: {}.", done.join(", ")));
+            }
+            if !failed.is_empty() {
+                lines.push(format!("- No se pudieron pasar: {}.", failed.join(", ")));
+            }
+        }
+        Err(e) => {
+            log(&format!("no se pudo pasar a revisión: {e}"));
+            lines.push(format!("- No se pasó nada a revisión: {e}."));
+        }
+    }
+    lines.join("\n")
+}
+
+fn claim(clock: &Clock) -> bool {
+    mutate(|d| {
+        if !on(d) || last_run(d).as_deref() == Some(clock.day.as_str()) {
+            return false;
+        }
+        if let Some(c) = d.get_mut("config").and_then(Value::as_object_mut) {
+            c.insert("vacationLastRun".into(), json!(clock.day));
+        }
+        true
+    })
+}
+
+pub fn tick() {
+    let d = load();
+    let clock = crate::core::hours::clock();
+    if !due(on(&d), crate::cluster::cluster::primary_now(), &clock, last_run(&d).as_deref()) || !claim(&clock) {
+        return;
+    }
+    log("son las 03:00: pasada del modo vacaciones");
+    let text = run_night(true);
+    if crate::features::telegram::token().is_some()
+        && let Err(e) = crate::features::telegram::send(&format!("Tablero: {text}"), None, &json!({ "role": "orchestrator" }))
+    {
+        log(&format!("no se pudo avisar por Telegram: {e}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::fresh;
+
+    fn clock(day: &str, min: u32) -> Clock {
+        Clock { weekday: "Mon", weekend: false, hour: min / 60, minute: min % 60, min, day: day.into() }
+    }
+
+    #[test]
+    fn the_night_run_is_due_once_per_night_from_three_in_madrid_and_only_on_the_primary() {
+        assert!(!due(true, true, &clock("2026-12-23", 2 * 60 + 59), None));
+        assert!(due(true, true, &clock("2026-12-23", 3 * 60), None));
+        assert!(due(true, true, &clock("2026-12-23", 5 * 60 + 59), Some("2026-12-22")));
+        assert!(!due(true, true, &clock("2026-12-23", 6 * 60), None));
+        assert!(!due(true, true, &clock("2026-12-23", 3 * 60 + 5), Some("2026-12-23")));
+        assert!(!due(true, false, &clock("2026-12-23", 3 * 60), None));
+        assert!(!due(false, true, &clock("2026-12-23", 3 * 60), None));
+        let at = crate::core::time::madrid_ms("2026-12-23", 3, 0).unwrap();
+        assert_eq!(crate::core::time::madrid(at).min, RUN_AT_MIN);
+        assert_eq!(crate::core::time::madrid(at - 60_000).min, 2 * 60 + 59);
+    }
+
+    #[test]
+    fn claiming_the_night_stores_the_day_so_a_restart_does_not_repeat_it() {
+        let _g = fresh();
+        let c = clock("2026-12-23", 3 * 60 + 1);
+        assert!(!claim(&c));
+        mutate(|d| d.insert("config".into(), json!({ "vacation": true })));
+        assert!(claim(&c));
+        assert!(!claim(&c));
+        assert_eq!(last_run(&load()).as_deref(), Some("2026-12-23"));
+        assert!(!due(true, true, &c, last_run(&load()).as_deref()));
+        assert!(due(true, true, &clock("2026-12-24", 3 * 60), last_run(&load()).as_deref()));
+    }
+
+    #[test]
+    fn vacation_turns_yolo_back_on_and_leaves_it_alone_otherwise() {
+        let _g = fresh();
+        mutate(|d| d.insert("config".into(), json!({ "yolo": false })));
+        assert!(!keep_yolo_on());
+        assert_eq!(load()["config"]["yolo"], json!(false));
+        mutate(|d| d.insert("config".into(), json!({ "vacation": true, "yolo": false, "yoloStartAt": "2026-12-30T08:00:00.000Z" })));
+        assert!(keep_yolo_on());
+        let c = load()["config"].clone();
+        assert_eq!(c["yolo"], json!(true));
+        assert!(c["yoloAt"].is_string());
+        assert!(c.get("yoloStartAt").is_none());
+        assert!(!keep_yolo_on());
+    }
+
+    fn sh(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_AUTHOR_NAME", "t").env("GIT_AUTHOR_EMAIL", "t@t").env("GIT_COMMITTER_NAME", "t").env("GIT_COMMITTER_EMAIL", "t@t").output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn a_repo_has_changes_when_it_has_uncommitted_files_or_develop_commits_not_in_production() {
+        let _g = fresh();
+        let base = std::env::temp_dir().join(format!("nutria-vacation-{}-{}", std::process::id(), crate::core::time::now_ms()));
+        let remote = base.join("remote.git");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&base, &["init", "--quiet", "--bare", "remote.git"]);
+        sh(&repo, &["init", "--quiet", "-b", "master"]);
+        sh(&repo, &["remote", "add", "origin", &remote.to_string_lossy()]);
+        std::fs::write(repo.join("a.txt"), "1").unwrap();
+        sh(&repo, &["add", "."]);
+        sh(&repo, &["commit", "--quiet", "-m", "one"]);
+        sh(&repo, &["branch", "develop"]);
+        sh(&repo, &["push", "--quiet", "origin", "master", "develop"]);
+        assert_eq!(pending_changes(&repo, "develop", None, true).unwrap(), None);
+        std::fs::write(repo.join("b.txt"), "2").unwrap();
+        assert_eq!(pending_changes(&repo, "develop", None, false).unwrap().as_deref(), Some("1 ficheros sin commitear"));
+        sh(&repo, &["checkout", "--quiet", "develop"]);
+        sh(&repo, &["add", "."]);
+        sh(&repo, &["commit", "--quiet", "-m", "two"]);
+        assert_eq!(pending_changes(&repo, "develop", None, false).unwrap().as_deref(), Some("1 commits de develop sin subir a producción"));
+        sh(&repo, &["push", "--quiet", "origin", "develop"]);
+        sh(&repo, &["checkout", "--quiet", "master"]);
+        sh(&repo, &["merge", "--quiet", "--ff-only", "develop"]);
+        sh(&repo, &["push", "--quiet", "origin", "master"]);
+        assert_eq!(pending_changes(&repo, "develop", None, true).unwrap(), None);
+        assert_eq!(pending_changes(&repo, "develop", Some("main"), false).unwrap_err(), "no encuentro la rama de producción");
+        assert!(pending_changes(&base, "develop", None, false).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

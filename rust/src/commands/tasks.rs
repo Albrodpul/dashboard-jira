@@ -1,7 +1,7 @@
 //! Port of src/commands/tasks.js.
 use crate::commands::args::{Args, MY_FIRST_NAME, ME, concat, is_one_of, json, key_list, list_mut, map_mut, or, parse_json, slice_chars, status, str_of, text};
 use crate::core::config::{self, main_project, normalize};
-use crate::core::data::{DATA_DIR, Doc, HUMAN_APPROVALS, IN_SESSION, STATUSES, is_uuid, load, mutate, now, read_stdin};
+use crate::core::data::{DATA_DIR, DEPLOY_APPROVALS, Doc, HUMAN_APPROVALS, IN_SESSION, STATUSES, is_uuid, load, mutate, now, read_stdin};
 use crate::core::json::{num, truthy};
 use crate::core::migrate::{CAUSE, TASK_KIND};
 use crate::features::holds;
@@ -737,7 +737,7 @@ fn sent_or_reply(args: &Args) -> Result<i32, String> {
             } else {
                 let approved = item.get("status").and_then(Value::as_str) == Some("approved") && match &task {
                     Some(t) => is_one_of(t.get("approvedVia"), &HUMAN_APPROVALS),
-                    None => deploy.as_ref().and_then(|x| x.get("approvedVia")).and_then(Value::as_str) == Some("board"),
+                    None => is_one_of(deploy.as_ref().and_then(|x| x.get("approvedVia")), &DEPLOY_APPROVALS),
                 };
                 if !approved {
                     out.push(format!("{k} no está aprobada por {} y esperando envío", *ME));

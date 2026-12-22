@@ -72,13 +72,19 @@ pub fn handle_deploy(input: &Value) -> Res {
     } else {
         json!("z")
     };
-    let routes = load_routes();
-    let area = str_of(input, "area").to_string();
-    let valid = !area.is_empty() && real_area(&area).is_some_and(|a| !a.is_empty()) && truthy(routes.get("areas").and_then(|a| a.get(&area)));
-    if !valid {
-        return error_res(400, "elige la sesión que despliega");
+    match queue_deployment(list, &environment, tag, str_of(input, "area"), "board") {
+        Ok(created) => send(200, &created),
+        Err((code, error)) => error_res(code, &error),
     }
-    let target = area;
+}
+
+pub fn queue_deployment(list: Vec<String>, environment: &str, tag: Value, area: &str, via: &str) -> Result<Value, (u16, String)> {
+    let routes = load_routes();
+    let valid = !area.is_empty() && real_area(area).is_some_and(|a| !a.is_empty()) && truthy(routes.get("areas").and_then(|a| a.get(area)));
+    if !valid {
+        return Err((400, "elige la sesión que despliega".into()));
+    }
+    let target = area.to_string();
     if routes.get("deployer").and_then(Value::as_str) != Some(target.as_str()) {
         change_routes(|r| {
             obj(r).insert("deployer".into(), json!(target));
@@ -86,7 +92,7 @@ pub fn handle_deploy(input: &Value) -> Res {
     }
     let held = holds::check_area(&load(), "El despliegue", &target, None);
     if !held.is_empty() {
-        return error_res(409, &held);
+        return Err((409, held));
     }
     let created = mutate(|d| {
         let deployments = list_mut(d, "deployments");
@@ -94,15 +100,15 @@ pub fn handle_deploy(input: &Value) -> Res {
             return None;
         }
         let at = now();
-        let x = json!({ "id": format!("D{}", stamp(&at, 14)), "projects": list, "environment": environment, "version": tag, "area": target, "status": "approved", "approvedVia": "board", "at": at });
+        let x = json!({ "id": format!("D{}", stamp(&at, 14)), "projects": list, "environment": environment, "version": tag, "area": target, "status": "approved", "approvedVia": via, "at": at });
         deployments.insert(0, x.clone());
         deployments.truncate(40);
         Some(x)
     });
-    let Some(created) = created else { return error_res(409, "ya hay un despliegue esperando envío") };
+    let Some(created) = created else { return Err((409, "ya hay un despliegue esperando envío".into())) };
     open_if_closed(&target, None);
     crate::features::mailman::kick();
-    send(200, &created)
+    Ok(created)
 }
 
 pub fn handle_tidy(input: &Value) -> Res {
