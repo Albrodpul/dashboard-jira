@@ -356,4 +356,4 @@ The owner asked to open hosted sessions that run Google's Antigravity CLI (`agy`
 
 ## Stay awake tonight from the sidebar (2026-12-22)
 
-The owner kept asking a session to keep the Mac awake for the night, which spends tokens on a one-line API call. A moon button next to the Mac battery in the sidebar (and in the mobile header) and a "Stay awake tonight" switch in Settings → Computers call the existing `/api/mac-power/stay-awake`: on sets it until the next weekday wake time (a Friday covers the weekend), off clears it. The moon is filled in the accent colour while it is on.
+The owner kept asking a session to keep the Mac awake for the night, which spends tokens on a one-line API call. A "Tonight" button with a moon in the desktop top bar (a moon icon next to the battery in the mobile header) and a "Stay awake tonight" switch in Settings → Computers call the existing `/api/mac-power/stay-awake`: on sets it until the next weekday wake time (a Friday covers the weekend), off clears it. The moon is filled in the accent colour while it is on.

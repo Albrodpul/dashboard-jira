@@ -1,4 +1,4 @@
-import { state, h, post, switchView, setRender, setRefresh, empty, reviewer, button, SETTINGS, openSettings } from "./lib/base.js";
+import { state, h, post, switchView, setRender, setRefresh, empty, reviewer, button, SETTINGS, openSettings, toast } from "./lib/base.js";
 import { paintSettings, settingsButton, lastSection, GEAR } from "./components/settings.js";
 import { syncPush } from "./views/notifications.js";
 import { renderTasks, renderToday, renderBoard, boardSearch } from "./views/tasks.js";
@@ -12,7 +12,7 @@ import { renderFollowUp } from "./views/follow-up.js";
 import { renderReport, updateStamp, mountHeader, quotaBlock, tokenBanner, overtimeBanner, yoloBanner } from "./components/report.js";
 import { renderHome, homeAlerts, stuckBanners, watchdogBanners, alarmBanners } from "./views/home.js";
 import { renderDaily } from "./views/daily.js";
-import { batteryBadge, stayAwakeButton } from "./components/battery.js";
+import { batteryBadge, stayAwakeButton, MOON, awakeUntil, wakeLabel, setStayAwake } from "./components/battery.js";
 import { renderLearning } from "./views/learning.js";
 import { renderSentry } from "./views/sentry.js";
 import { renderFind, searchBox } from "./views/find.js";
@@ -187,8 +187,6 @@ function paintTabs(counts, waitingDeploys) {
     const c = state.cluster;
     const badge = batteryBadge(c && c.macPower && c.macPower.battery, null);
     if (badge) foot.appendChild(badge);
-    const moon = stayAwakeButton();
-    if (moon) foot.appendChild(moon);
     foot.appendChild(quotaBlock());
     const load = machineLoad();
     if (load) foot.appendChild(load);
@@ -398,6 +396,8 @@ function paint() {
   }
   if (!mobile) {
     right.appendChild(activityButton());
+    const night = nightButton();
+    if (night) right.appendChild(night);
     if (hasModule("jira")) right.appendChild(yoloButton());
     right.appendChild(settingsButton("btn top-settings"));
   }
@@ -603,6 +603,20 @@ function activityButton() {
     title: reportHidden ? t("Enseñar la última actividad de Jira y GitHub") : t("Ocultar la última actividad"),
     onclick: () => setReportHidden(!reportHidden),
   });
+}
+function nightButton() {
+  const mp = state.cluster && state.cluster.macPower;
+  if (!mp || mp.allowed === null) return null;
+  const until = awakeUntil(mp);
+  const b = iconButton(`btn top-btn night-toggle${until ? " on" : ""}`, MOON, until ? t("Despierto") : t("Esta noche"), {
+    "aria-pressed": String(!!until),
+    title: until ? t("Despierto hasta el {when}. Pulsa para volver al horario.", { when: wakeLabel(until) }) : t("Esta noche no se duerme: pulsa para dejar el Mac despierto hasta la próxima hora de despertar."),
+  });
+  b.addEventListener("click", () => {
+    b.disabled = true;
+    setStayAwake(mp, !until).catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message }))).finally(() => (b.disabled = false));
+  });
+  return b;
 }
 function yoloButton() {
   const on = !!(state.config && state.config.yolo);

@@ -48,6 +48,12 @@ body.settings-open { overflow: hidden; }
   .nav-foot .quota .claude-logo svg { width: 15px; height: 15px; }
   .nav-foot .quota-items { flex-direction: column; gap: 2px; }
   .nav-foot .quota-reset, .nav-foot .quota-stale { display: none; }
+  .nav-foot { display: grid; grid-template-columns: repeat(2, 32px); justify-content: center; align-items: end; gap: 10px 6px; padding: 12px 0 4px; }
+  .nav-foot .machine-load { display: contents; }
+  .nav-foot .battery-badge, .nav-foot .quota, .nav-foot .ml-item { width: 32px; height: 36px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; padding: 0; margin: 0; background: transparent; }
+  .nav-foot .battery-badge .battery { transform: none; line-height: 0; }
+  .nav-foot .battery-badge .battery svg { width: 20px; height: auto; }
+  .nav-foot .battery-pct, .nav-foot .quota b, .nav-foot .ml-item b { font-size: 11px; font-weight: 600; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; }
   .nav-foot .quota-meter b { font-size: 11px; }
   .settings-tab:hover, .settings-tab[aria-expanded="true"] { background: transparent; }
   .settings-tab[aria-expanded="true"] .tab-icon { background: var(--accent-soft); color: var(--accent); }

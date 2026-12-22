@@ -37,7 +37,7 @@ export function batteryBadge(bat, label = "Mac") {
   ]);
 }
 
-const MOON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+export const MOON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 
 export function nextWake(wake) {
   const [hh, mm] = (wake || "06:00").split(":").map(Number);
@@ -74,6 +74,7 @@ export function stayAwakeButton() {
   const label = until ? t("Despierto hasta el {when}. Pulsa para volver al horario.", { when: wakeLabel(until) }) : t("Esta noche no se duerme: pulsa para dejar el Mac despierto hasta la próxima hora de despertar.");
   const b = h("button", { class: `stay-awake${until ? " on" : ""}`, type: "button", title: label, "aria-label": label, "aria-pressed": String(!!until) });
   b.innerHTML = MOON;
+  b.appendChild(h("span", { class: "stay-awake-text", text: until ? t("Despierto") : t("Noche") }));
   b.addEventListener("click", () => {
     b.disabled = true;
     setStayAwake(mp, !until).catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message }))).finally(() => (b.disabled = false));
