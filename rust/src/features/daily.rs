@@ -147,7 +147,7 @@ pub fn errors_of(day: &str, p: Option<&Project>) -> Vec<String> {
     out
 }
 
-fn write(prompt: &str) -> Option<String> {
+pub(crate) fn write(prompt: &str) -> Option<String> {
     let agent = crate::agents::index::main();
     let args = agent.one_shot_args(&json!({ "prompt": prompt, "model": config::session_model() }));
     let (exe, args) = agent.command(&args, None);

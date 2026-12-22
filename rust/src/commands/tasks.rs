@@ -567,6 +567,21 @@ pub fn parse_yolo_at(words: &str, now_ms: i64) -> Option<i64> {
     }
 }
 
+pub fn vacation_report(_args: &Args) -> Result<i32, String> {
+    let d = crate::core::data::load();
+    let c = d.get("config");
+    let since = c
+        .and_then(|c| c.get("vacationReportAt").or_else(|| c.get("vacationAt")))
+        .and_then(Value::as_str)
+        .and_then(crate::core::time::parse)
+        .unwrap_or_else(|| crate::core::time::now_ms() - 24 * 3600 * 1000);
+    let since = since.min(crate::core::time::now_ms() - 24 * 3600 * 1000);
+    let text = crate::features::vacation::day_report_text(&d, since);
+    println!("{text}");
+    crate::features::telegram::send(&format!("Tablero: {text}"), None, &serde_json::json!({ "role": "orchestrator" }))?;
+    Ok(0)
+}
+
 pub fn yolo_at(args: &Args) -> Result<i32, String> {
     use crate::core::time::{iso, madrid, madrid_hhmm, now_ms};
     let words = args.rest(3);

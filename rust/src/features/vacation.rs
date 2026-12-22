@@ -231,51 +231,94 @@ fn after(v: Option<&Value>, since: i64) -> bool {
     v.and_then(Value::as_str).and_then(crate::core::time::parse).is_some_and(|t| t >= since)
 }
 
-fn keys_line(keys: &[String]) -> String {
-    let shown: Vec<&str> = keys.iter().take(8).map(String::as_str).collect();
-    let more = keys.len().saturating_sub(shown.len());
-    if more > 0 { format!("{} y {more} más", shown.join(", ")) } else { shown.join(", ") }
+fn cut_text(s: &str, n: usize) -> String {
+    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if s.chars().count() <= n { s } else { format!("{}…", s.chars().take(n).collect::<String>()) }
 }
 
-pub fn day_report(d: &Doc, since: i64) -> String {
+pub struct DayFacts {
+    pub sent: Vec<String>,
+    pub done: Vec<String>,
+    pub partial: Vec<String>,
+    pub question: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+impl DayFacts {
+    fn empty(&self) -> bool {
+        self.sent.is_empty() && self.done.is_empty() && self.partial.is_empty() && self.question.is_empty() && self.errors.is_empty()
+    }
+}
+
+pub fn day_facts(d: &Doc, since: i64) -> DayFacts {
     let tasks: Vec<&Value> = d.get("tasks").and_then(Value::as_object).map(|o| o.values().collect()).unwrap_or_default();
+    let title = |x: &Value| cut_text(x.get("title").and_then(Value::as_str).unwrap_or(""), 140);
     let auto = |x: &&&Value| matches!(x.get("approvedVia").and_then(Value::as_str), Some("yolo" | "vacation"));
-    let sent: Vec<String> = tasks.iter().filter(auto).filter(|x| after(x.get("sentAt"), since)).filter_map(|x| x.get("key").and_then(Value::as_str).map(str::to_string)).collect();
+    let sent: Vec<String> = tasks.iter().filter(auto).filter(|x| after(x.get("sentAt"), since)).map(|x| title(x)).collect();
     let by_kind = |kind: &str| -> Vec<String> {
         tasks
             .iter()
-            .filter(|x| x.get("history").and_then(Value::as_array).is_some_and(|h| h.iter().any(|e| e.get("type").and_then(Value::as_str) == Some(kind) && after(e.get("at"), since))))
-            .filter_map(|x| x.get("key").and_then(Value::as_str).map(str::to_string))
+            .filter_map(|x| {
+                let e = x.get("history").and_then(Value::as_array)?.iter().rev().find(|e| e.get("type").and_then(Value::as_str) == Some(kind) && after(e.get("at"), since))?;
+                Some(format!("{} — {}", title(x), cut_text(e.get("text").and_then(Value::as_str).unwrap_or(""), 400)))
+            })
             .collect()
     };
-    let (done, partial, question) = (by_kind("done"), by_kind("partial"), by_kind("question"));
-    let sentry = d.get("sentry").and_then(Value::as_object).map(|o| o.values().filter(|x| x.get("approvedVia").and_then(Value::as_str) == Some("yolo") && after(x.get("at"), since)).count()).unwrap_or(0);
-    let follow = d
-        .get("followUps")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().flat_map(|r| r.get("errors").and_then(Value::as_array).cloned().unwrap_or_default()).filter(|e| e.get("approvedVia").and_then(Value::as_str) == Some("yolo") && after(e.get("decidedAt"), since)).count())
-        .unwrap_or(0);
+    let mut errors: Vec<String> = d
+        .get("sentry")
+        .and_then(Value::as_object)
+        .map(|o| o.values().filter(|x| x.get("approvedVia").and_then(Value::as_str) == Some("yolo") && after(x.get("at"), since)).map(|x| format!("Sentry: {}", cut_text(x.get("title").and_then(Value::as_str).unwrap_or(""), 140))).collect())
+        .unwrap_or_default();
+    if let Some(a) = d.get("followUps").and_then(Value::as_array) {
+        for e in a.iter().flat_map(|r| r.get("errors").and_then(Value::as_array).cloned().unwrap_or_default()) {
+            if e.get("approvedVia").and_then(Value::as_str) == Some("yolo") && after(e.get("decidedAt"), since) {
+                let text = e.get("title").or_else(|| e.get("text")).and_then(Value::as_str).unwrap_or("");
+                errors.push(format!("Seguimiento: {}", cut_text(text, 140)));
+            }
+        }
+    }
+    DayFacts { sent, done: by_kind("done"), partial: by_kind("partial"), question: by_kind("question"), errors }
+}
+
+pub fn day_report(d: &Doc, since: i64) -> String {
+    let f = day_facts(d, since);
     let mut lines = vec!["Modo vacaciones, resumen del día (sin daily):".to_string()];
-    if sent.is_empty() && done.is_empty() && partial.is_empty() && question.is_empty() && sentry + follow == 0 {
+    if f.empty() {
         lines.push("- Nada automático desde el último resumen.".into());
         return lines.join("\n");
     }
-    if !sent.is_empty() {
-        lines.push(format!("- {} tareas enviadas solas: {}.", sent.len(), keys_line(&sent)));
-    }
-    if !done.is_empty() {
-        lines.push(format!("- {} terminadas: {}.", done.len(), keys_line(&done)));
-    }
-    if !partial.is_empty() {
-        lines.push(format!("- {} a medias: {}.", partial.len(), keys_line(&partial)));
-    }
-    if !question.is_empty() {
-        lines.push(format!("- {} con una pregunta: {}.", question.len(), keys_line(&question)));
-    }
-    if sentry + follow > 0 {
-        lines.push(format!("- {} errores a la sesión de errores ({sentry} de Sentry, {follow} del seguimiento).", sentry + follow));
+    for (n, what) in [(f.sent.len(), "tareas enviadas solas"), (f.done.len(), "terminadas"), (f.partial.len(), "a medias"), (f.question.len(), "con una pregunta"), (f.errors.len(), "errores a la sesión de errores")] {
+        if n > 0 {
+            lines.push(format!("- {n} {what}."));
+        }
     }
     lines.join("\n")
+}
+
+fn report_prompt(f: &DayFacts) -> String {
+    let block = |name: &str, v: &[String]| if v.is_empty() { String::new() } else { format!("{name}:\n{}\n\n", v.iter().map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n")) };
+    format!(
+        "Redacta un resumen para Telegram de lo que el tablero y las sesiones han hecho solos hoy mientras el dueño está de vacaciones. En español, tuteando, 5 a 8 líneas como mucho, frases cortas y naturales, sin Markdown, sin claves de tickets ni nombres de ficheros. Agrupa por tema lo que se ha avanzado y di en una línea lo que necesita su atención (lo que quedó a medias o con una pregunta). Si algo falta por desplegar o revisar, dilo. No inventes nada fuera de estos datos. Responde solo con el texto.\n\n{}{}{}{}{}",
+        block("Tareas enviadas solas (título)", &f.sent),
+        block("Terminadas (título — lo que contó la sesión)", &f.done),
+        block("A medias (título — motivo)", &f.partial),
+        block("Con una pregunta (título — pregunta)", &f.question),
+        block("Errores enviados a la sesión de errores", &f.errors)
+    )
+}
+
+pub fn day_report_text(d: &Doc, since: i64) -> String {
+    let f = day_facts(d, since);
+    if f.empty() {
+        return day_report(d, since);
+    }
+    match crate::features::daily::write(&report_prompt(&f)).filter(|t| !t.trim().is_empty()) {
+        Some(text) => format!("Modo vacaciones, resumen del día:\n{}", text.trim()),
+        None => {
+            log("no se pudo redactar el resumen; mando solo las cifras");
+            day_report(d, since)
+        }
+    }
 }
 
 pub fn report_instead_of_daily() -> bool {
@@ -316,7 +359,7 @@ pub fn report_instead_of_daily() -> bool {
         (since, true)
     });
     if claimed {
-        let text = day_report(&load(), since);
+        let text = day_report_text(&load(), since);
         log("resumen del día en lugar de la daily");
         if crate::features::telegram::token().is_some()
             && let Err(e) = crate::features::telegram::send(&format!("Tablero: {text}"), None, &json!({ "role": "orchestrator" }))
@@ -352,23 +395,27 @@ mod tests {
     use crate::testkit::fresh;
 
     #[test]
-    fn the_day_report_counts_only_automatic_work_since_the_last_one() {
+    fn the_day_report_counts_only_automatic_work_since_the_last_one_without_ticket_keys() {
         let d: Doc = serde_json::from_value(json!({
             "tasks": {
-                "A-1": { "key": "A-1", "approvedVia": "yolo", "sentAt": "2026-12-22T10:00:00Z", "history": [{ "type": "done", "at": "2026-12-22T12:00:00Z" }] },
-                "A-2": { "key": "A-2", "approvedVia": "board", "sentAt": "2026-12-22T10:00:00Z", "history": [{ "type": "partial", "at": "2026-12-22T12:00:00Z" }] },
-                "A-3": { "key": "A-3", "approvedVia": "yolo", "sentAt": "2026-12-20T10:00:00Z" }
+                "A-1": { "key": "A-1", "title": "Arreglar el pago", "approvedVia": "yolo", "sentAt": "2026-12-22T10:00:00Z", "history": [{ "type": "done", "text": "Hecho y probado", "at": "2026-12-22T12:00:00Z" }] },
+                "A-2": { "key": "A-2", "title": "Cambiar textos", "approvedVia": "board", "sentAt": "2026-12-22T10:00:00Z", "history": [{ "type": "partial", "text": "Falta el diseño", "at": "2026-12-22T12:00:00Z" }] },
+                "A-3": { "key": "A-3", "title": "Viejo", "approvedVia": "yolo", "sentAt": "2026-12-20T10:00:00Z" }
             },
-            "sentry": { "s1": { "approvedVia": "yolo", "at": "2026-12-22T11:00:00Z" }, "s2": { "approvedVia": "board", "at": "2026-12-22T11:00:00Z" } },
-            "followUps": [{ "errors": [{ "approvedVia": "yolo", "decidedAt": "2026-12-22T11:00:00Z" }] }]
+            "sentry": { "s1": { "title": "TypeError", "approvedVia": "yolo", "at": "2026-12-22T11:00:00Z" }, "s2": { "approvedVia": "board", "at": "2026-12-22T11:00:00Z" } },
+            "followUps": [{ "errors": [{ "title": "500 en login", "approvedVia": "yolo", "decidedAt": "2026-12-22T11:00:00Z" }] }]
         })).unwrap();
         let since = crate::core::time::parse("2026-12-21T17:00:00Z").unwrap();
+        let f = day_facts(&d, since);
+        assert_eq!(f.sent, vec!["Arreglar el pago"]);
+        assert_eq!(f.done, vec!["Arreglar el pago — Hecho y probado"]);
+        assert_eq!(f.partial, vec!["Cambiar textos — Falta el diseño"]);
+        assert_eq!(f.errors.len(), 2);
         let text = day_report(&d, since);
-        assert!(text.contains("1 tareas enviadas solas: A-1."), "{text}");
-        assert!(text.contains("1 terminadas: A-1."), "{text}");
-        assert!(text.contains("1 a medias: A-2."), "{text}");
-        assert!(text.contains("2 errores a la sesión de errores (1 de Sentry, 1 del seguimiento)."), "{text}");
-        assert!(!text.contains("A-3"), "{text}");
+        assert!(text.contains("- 1 terminadas.") && text.contains("- 2 errores a la sesión de errores."), "{text}");
+        assert!(!text.contains("A-1") && !text.contains("A-3"), "{text}");
+        let prompt = report_prompt(&f);
+        assert!(prompt.contains("Arreglar el pago — Hecho y probado") && !prompt.contains("A-1"), "{prompt}");
         assert!(day_report(&Doc::new(), since).contains("Nada automático"));
     }
 
