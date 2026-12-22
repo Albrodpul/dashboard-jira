@@ -1,4 +1,4 @@
-import { h } from "../lib/base.js";
+import { h, state, toast, render, requestOrFail } from "../lib/base.js";
 import { t, LOCALE } from "../lib/i18n.js";
 
 export function batteryLevel(bat) {
@@ -35,4 +35,48 @@ export function batteryBadge(bat, label = "Mac") {
     batteryIcon(bat),
     h("span", { class: "battery-pct", text: `${bat.percent}%` }),
   ]);
+}
+
+const MOON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+
+export function nextWake(wake) {
+  const [hh, mm] = (wake || "06:00").split(":").map(Number);
+  const d = new Date();
+  d.setHours(hh, mm, 0, 0);
+  do d.setDate(d.getDate() + 1);
+  while (d.getDay() === 0 || d.getDay() === 6);
+  return d;
+}
+
+export function awakeUntil(mp) {
+  const until = mp && mp.stayAwakeUntil ? new Date(mp.stayAwakeUntil) : null;
+  return until && until > new Date() ? until : null;
+}
+
+export function wakeLabel(d) {
+  return d.toLocaleString(LOCALE, { weekday: "long", hour: "2-digit", minute: "2-digit" });
+}
+
+export function setStayAwake(mp, on) {
+  const schedule = (mp && mp.schedule) || { wake: "06:00", sleep: "21:00" };
+  const target = on ? nextWake(schedule.wake) : null;
+  return requestOrFail("/api/mac-power/stay-awake", { until: target ? target.toISOString() : null }).then((r) => {
+    if (mp) mp.stayAwakeUntil = r && r.stayAwakeUntil ? r.stayAwakeUntil : null;
+    toast(on ? t("El Mac no se dormirá hasta el {when}.", { when: wakeLabel(target) }) : t("El Mac vuelve a su horario: se dormirá a las {sleep}.", { sleep: schedule.sleep }));
+    render();
+  });
+}
+
+export function stayAwakeButton() {
+  const mp = state.cluster && state.cluster.macPower;
+  if (!mp || mp.allowed === null) return null;
+  const until = awakeUntil(mp);
+  const label = until ? t("Despierto hasta el {when}. Pulsa para volver al horario.", { when: wakeLabel(until) }) : t("Esta noche no se duerme: pulsa para dejar el Mac despierto hasta la próxima hora de despertar.");
+  const b = h("button", { class: `stay-awake${until ? " on" : ""}`, type: "button", title: label, "aria-label": label, "aria-pressed": String(!!until) });
+  b.innerHTML = MOON;
+  b.addEventListener("click", () => {
+    b.disabled = true;
+    setStayAwake(mp, !until).catch((e) => toast(t("No se pudo guardar: {error}", { error: e.message }))).finally(() => (b.disabled = false));
+  });
+  return b;
 }

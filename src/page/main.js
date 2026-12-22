@@ -12,7 +12,7 @@ import { renderFollowUp } from "./views/follow-up.js";
 import { renderReport, updateStamp, mountHeader, quotaBlock, tokenBanner, overtimeBanner, yoloBanner } from "./components/report.js";
 import { renderHome, homeAlerts, stuckBanners, watchdogBanners, alarmBanners } from "./views/home.js";
 import { renderDaily } from "./views/daily.js";
-import { batteryBadge } from "./components/battery.js";
+import { batteryBadge, stayAwakeButton } from "./components/battery.js";
 import { renderLearning } from "./views/learning.js";
 import { renderSentry } from "./views/sentry.js";
 import { renderFind, searchBox } from "./views/find.js";
@@ -187,6 +187,8 @@ function paintTabs(counts, waitingDeploys) {
     const c = state.cluster;
     const badge = batteryBadge(c && c.macPower && c.macPower.battery, null);
     if (badge) foot.appendChild(badge);
+    const moon = stayAwakeButton();
+    if (moon) foot.appendChild(moon);
     foot.appendChild(quotaBlock());
     const load = machineLoad();
     if (load) foot.appendChild(load);
@@ -404,7 +406,7 @@ function paint() {
     const old = brand.querySelector(".mobile-battery");
     if (old) old.remove();
     const small = batteryBadge(c && c.macPower && c.macPower.battery, null);
-    brand.appendChild(h("span", { class: "mobile-battery" }, [small, quotaBlock()]));
+    brand.appendChild(h("span", { class: "mobile-battery" }, [small, stayAwakeButton(), quotaBlock()]));
   }
   paintProjectPicker();
   document.querySelector(".app").setAttribute("data-jira", hasModule("jira") ? "on" : "off");

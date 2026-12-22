@@ -1,5 +1,5 @@
 import { state, h, button, when, toast, requestOrFail, render, empty, showing } from "../lib/base.js";
-import { batteryIcon, batteryText } from "../components/battery.js";
+import { batteryIcon, batteryText, awakeUntil, wakeLabel, setStayAwake } from "../components/battery.js";
 import { t } from "../lib/i18n.js";
 import { group, row as srow, toggle, note } from "../components/settings-ui.js";
 import { quotaRows } from "../components/report.js";
@@ -254,6 +254,16 @@ function weeklyOffRow(mp, s) {
   return srow(t("Apagarlo el fin de semana"), h("span", { class: "sg-desc-wrap" }, desc), sw);
 }
 
+function stayAwakeRow(mp) {
+  const until = awakeUntil(mp);
+  const sw = toggle(!!until, (checked, box) => {
+    box.disabled = true;
+    setStayAwake(mp, checked).finally(() => (box.disabled = false));
+  }, t("Esta noche no se duerme"));
+  const desc = until ? t("Despierto hasta el {when}. Apágalo para volver al horario.", { when: wakeLabel(until) }) : t("Lo deja despierto hasta la próxima hora de despertar (si es viernes, hasta el lunes). También con la luna de la barra lateral.");
+  return srow(t("Esta noche no se duerme"), desc, sw);
+}
+
 function macSchedule() {
   const mp = (state.cluster && state.cluster.macPower) || null;
   const s = (mp && mp.schedule) || { wake: "06:00", sleep: "21:00" };
@@ -269,7 +279,7 @@ function macSchedule() {
         .finally(() => (b.disabled = false));
     },
   });
-  const rows = [srow(t("Se despierta"), t("De lunes a viernes. No se duerme ni con la tapa cerrada; solo si baja del 10 % sin cargador."), wake), srow(t("Se duerme"), null, sleep)];
+  const rows = [srow(t("Se despierta"), t("De lunes a viernes. No se duerme ni con la tapa cerrada; solo si baja del 10 % sin cargador."), wake), srow(t("Se duerme"), null, sleep), stayAwakeRow(mp)];
   const foot = [h("div", { class: "actions" }, [save])];
   if (mp && mp.allowed === false)
     foot.unshift(

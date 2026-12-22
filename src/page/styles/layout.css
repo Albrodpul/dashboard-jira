@@ -69,6 +69,11 @@ h1 { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
 .battery-badge.low { background: var(--danger-soft); }
 .battery-badge.low .battery-pct { color: var(--danger); }
 .battery-badge.charging .battery-pct { color: var(--ok); }
+.stay-awake { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink-3); cursor: pointer; }
+.stay-awake:hover { background: var(--surface-2); color: var(--ink-2); }
+.stay-awake.on { background: var(--accent-soft, var(--surface-2)); color: var(--accent); }
+.stay-awake.on svg path { fill: currentColor; }
+.stay-awake:disabled { opacity: 0.6; cursor: progress; }
 .quota { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding: 14px 10px 4px; font-size: 12px; color: var(--ink-3); }
 .quota-title { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
 .quota-title.claude-logo { display: inline-flex; line-height: 0; }
