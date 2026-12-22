@@ -184,7 +184,9 @@ function createPanel(conversation, name, onClose) {
   const status = h("span", { class: "meta term-status", text: t("Conectando…") });
   const dot = h("span", { class: "dot", role: "img" });
   const activity = h("span", { class: "term-activity" });
-  const adjust = h("button", { class: "btn subtle term-adjust", type: "button", hidden: true, text: t("Ajustar a esta pantalla"), title: t("Otro dispositivo tiene la sesión a su tamaño. Pulsa para ponerla al de esta pantalla.") });
+  const adjust = h("button", { class: "btn subtle term-adjust", type: "button", hidden: true, "aria-label": t("Ajustar a esta pantalla"), title: t("Otro dispositivo tiene la sesión a su tamaño. Pulsa para ponerla al de esta pantalla.") });
+  adjust.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  adjust.appendChild(h("span", { class: "term-adjust-text", text: t("Ajustar a esta pantalla") }));
   const input = h("textarea", { class: "term-input", rows: "1", placeholder: t("Escribe aquí y pulsa Enviar"), "aria-label": t("Escribir a {name}", { name }) });
   const sendBtn = h("button", { class: "btn primary", type: "button", text: t("Enviar"), onpointerdown: (e) => e.preventDefault() });
   const keys = h(
