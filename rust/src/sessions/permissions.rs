@@ -984,6 +984,20 @@ pub fn decide(id: &str, decision: &str, reason: Option<&str>) -> bool {
     })
 }
 
+pub fn answer(id: &str, decision: &str, reason: Option<&str>) -> bool {
+    if !decide(id, decision, reason) {
+        return false;
+    }
+    let p = load().get("permissions").and_then(|l| l.as_array()).and_then(|l| l.iter().find(|x| x.get("id").and_then(|i| i.as_str()) == Some(id)).cloned());
+    if let Some(p) = p.filter(|p| truthy(p.get("native"))) {
+        let body = json!({ "conversation": p.get("conversation").cloned().unwrap_or(Value::Null), "data": if decision == "deny" { "\x1b" } else { "1" } });
+        std::thread::spawn(move || {
+            let _ = crate::sessions::host::host_request("POST", "/input", Some(&body));
+        });
+    }
+    true
+}
+
 pub fn native_prompt(input: &Value) -> Option<String> {
     let conversation = input.get("conversation").cloned();
     let conversation_text = conversation.as_ref().map(|c| js_string(Some(c))).unwrap_or_default();

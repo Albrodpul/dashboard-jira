@@ -25,6 +25,7 @@ pub mod sentry;
 pub mod speech;
 pub mod stuck;
 pub mod telegram;
+pub mod telegram_buttons;
 pub mod tunnel;
 pub mod vacation;
 pub mod voice;

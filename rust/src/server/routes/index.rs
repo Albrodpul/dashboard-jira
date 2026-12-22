@@ -465,15 +465,8 @@ fn permission_check(input: &Value) -> Res {
 fn permission_decide(input: &Value) -> Res {
     let id = js_string(input.get("id"));
     let decision = opt_str(input, "decision").unwrap_or("");
-    if !permissions::decide(&id, decision, opt_str(input, "reason")) {
+    if !permissions::answer(&id, decision, opt_str(input, "reason")) {
         return send(409, &json!({}));
-    }
-    let p = load().get("permissions").and_then(Value::as_array).and_then(|l| l.iter().find(|x| str_of(x, "id") == id).cloned());
-    if let Some(p) = p.filter(|p| is_true(p, "native")) {
-        let body = json!({ "conversation": p.get("conversation").cloned().unwrap_or(Value::Null), "data": if decision == "deny" { "\x1b" } else { "1" } });
-        std::thread::spawn(move || {
-            let _ = host::host_request("POST", "/input", Some(&body));
-        });
     }
     ok()
 }

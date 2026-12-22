@@ -452,6 +452,7 @@ fn start_jobs() {
     every(crate::features::jira_watch::tick, 5 * 1000);
     after(0, crate::features::mailman::start);
     after(0, crate::features::telegram::start);
+    every(crate::features::telegram_buttons::tick, 3 * 1000);
     every(crate::features::yolo::tick, 5 * 1000);
     every(crate::features::vacation::tick, 30 * 1000);
     every(crate::features::daily::daily_if_missing, 5 * 60 * 1000);

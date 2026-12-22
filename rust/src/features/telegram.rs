@@ -26,7 +26,7 @@ fn answer(r: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Result<Va
     }
 }
 
-fn call(token: &str, method: &str, body: &Value, secs: u64) -> Result<Value, String> {
+pub(crate) fn call(token: &str, method: &str, body: &Value, secs: u64) -> Result<Value, String> {
     answer(agent(secs).post(&format!("https://api.telegram.org/bot{token}/{method}")).header("content-type", "application/json").send(crate::core::json::stringify(body)))
 }
 
@@ -44,7 +44,7 @@ fn upload(token: &str, method: &str, field: &str, file: &Path, fields: &[(&str, 
     answer(agent(600).post(&format!("https://api.telegram.org/bot{token}/{method}")).header("content-type", format!("multipart/form-data; boundary={boundary}")).send(body))
 }
 
-fn store() -> Map<String, Value> {
+pub(crate) fn store() -> Map<String, Value> {
     load().get(KEY).and_then(Value::as_object).cloned().unwrap_or_default()
 }
 
@@ -59,7 +59,7 @@ fn set_owner(chat: i64, name: &str) {
     });
 }
 
-fn remember(message_id: i64, target: &Value) {
+pub(crate) fn remember(message_id: i64, target: &Value) {
     let target = target.clone();
     mutate(move |d| {
         let m = d.entry(KEY).or_insert_with(|| json!({}));
@@ -92,7 +92,7 @@ fn kind_of(file: &Path) -> (&'static str, &'static str) {
     }
 }
 
-fn cut(s: &str, n: usize) -> String {
+pub(crate) fn cut(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n - 1).collect::<String>()) }
 }
 
@@ -169,6 +169,10 @@ fn area_named(id: &str) -> String {
 }
 
 pub fn handle(token: &str, update: &Value) {
+    if let Some(q) = update.get("callback_query").filter(|q| truthy(Some(q))) {
+        crate::features::telegram_buttons::callback(&crate::features::telegram_buttons::Ports::live(token), q);
+        return;
+    }
     let Some(m) = update.get("message").filter(|m| truthy(Some(m))) else { return };
     let Some(chat) = m.get("chat").and_then(|c| c.get("id")).and_then(Value::as_i64) else { return };
     let message_id = m.get("message_id").and_then(Value::as_i64).unwrap_or(0);
@@ -204,6 +208,12 @@ pub fn handle(token: &str, update: &Value) {
         return;
     }
     let target = m.get("reply_to_message").and_then(|r| r.get("message_id")).and_then(Value::as_i64).and_then(target_of_message);
+    if let Some(short) = target.as_ref().and_then(|t| t.get("ask")).and_then(Value::as_str)
+        && crate::features::telegram_buttons::answer_reply(&crate::features::telegram_buttons::Ports::live(token), short, &text)
+    {
+        reply(token, chat, message_id, "Respondido.");
+        return;
+    }
     match target.as_ref().and_then(|t| t.get("area")).and_then(Value::as_str) {
         Some(area) => {
             let area_value = json!({ "id": area, "project": target.as_ref().and_then(|t| t.get("project")).cloned().unwrap_or(Value::Null) });
@@ -231,7 +241,7 @@ fn offset_file() -> PathBuf {
 pub fn poll_once(timeout: u64) -> Result<usize, String> {
     let Some(token) = token() else { return Ok(0) };
     let offset = crate::core::data::read_json(&offset_file(), json!({})).get("next").and_then(Value::as_i64).unwrap_or(0);
-    let updates = call(&token, "getUpdates", &json!({ "offset": offset, "timeout": timeout, "allowed_updates": ["message"] }), timeout + 20)?;
+    let updates = call(&token, "getUpdates", &json!({ "offset": offset, "timeout": timeout, "allowed_updates": ["message", "callback_query"] }), timeout + 20)?;
     let list = updates.as_array().cloned().unwrap_or_default();
     for u in &list {
         let id = u.get("update_id").and_then(Value::as_i64).unwrap_or(0);
@@ -262,7 +272,7 @@ pub fn start() {
 
 /// Mirrors a board push to Telegram as plain text, for the kinds worth reading on the phone.
 pub fn mirror_push(kind: &str, text: &str) {
-    if !matches!(kind, "permission" | "deploys" | "alarms" | "board" | "watchdog" | "token") || token().is_none() || owner().is_none() {
+    if !matches!(kind, "deploys" | "alarms" | "board" | "watchdog" | "token") || token().is_none() || owner().is_none() {
         return;
     }
     let text = text.to_string();
