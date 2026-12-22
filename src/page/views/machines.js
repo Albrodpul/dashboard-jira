@@ -260,7 +260,7 @@ function stayAwakeRow(mp) {
     box.disabled = true;
     setStayAwake(mp, checked).finally(() => (box.disabled = false));
   }, t("Esta noche no se duerme"));
-  const desc = until ? t("Despierto hasta el {when}. Apágalo para volver al horario.", { when: wakeLabel(until) }) : t("Lo deja despierto hasta la próxima hora de despertar (si es viernes, hasta el lunes). También con la luna de la barra lateral.");
+  const desc = until ? t("Despierto hasta el {when}. Apágalo para volver al horario.", { when: wakeLabel(until) }) : t("Lo deja despierto hasta la próxima hora de despertar (si es viernes, hasta el lunes). También con «Esta noche» de la barra de arriba.");
   return srow(t("Esta noche no se duerme"), desc, sw);
 }
 
