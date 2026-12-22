@@ -294,13 +294,17 @@
   .conv-tool-out { margin-left: 0; }
 }
 @media (max-width: 760px) {
-  .talk-main .term-inline .term-head { flex-wrap: nowrap; gap: 6px; padding: 8px 10px; }
-  .talk-main .term-inline .term-title { flex: 0 1 auto; min-width: 0; gap: 0; }
-  .talk-main .term-inline .term-title .term-sub { display: none; }
-  .talk-main .term-inline .term-head .term-adjust { flex: none; margin-left: auto; height: 30px; padding: 0 8px; border-radius: 8px; }
+  .talk-main .term-inline .term-head { flex-wrap: nowrap; justify-content: flex-start; gap: 6px; padding: 8px 10px; }
+  .talk-main .term-inline .term-head > * { margin-left: 0; }
+  .talk-main .term-inline .term-title { display: none; }
+  .talk-main .term-inline .term-mode { order: 1; }
+  .talk-main .term-inline .term-scroll { order: 2; }
+  .talk-main .term-inline .term-head .term-adjust { order: 3; flex: none; margin-left: auto; height: 30px; padding: 0 8px; border-radius: 8px; }
   .talk-main .term-inline .term-adjust-text { display: none; }
-  .talk-main .term-inline .term-adjust:not([hidden]) ~ .term-mode, .talk-main .term-inline .term-adjust:not([hidden]) ~ .term-scroll { margin-left: 0; }
+  .talk-main .term-inline .term-profile-wrap { order: 4; flex: 0 1 auto; min-width: 0; margin-left: auto; }
+  .talk-main .term-inline .term-adjust:not([hidden]) ~ .term-profile-wrap { margin-left: 0; }
   .talk-main .term-inline .term-scroll button { width: 28px; }
   .talk-main .term-inline .term-mode button { padding: 0 8px; }
-  .talk-main .term-inline .term-profile-wrap { flex: 0 1 auto; min-width: 0; }
+  .talk-main .term-inline .term-head .talk-close { order: 5; flex: none; width: 30px; height: 30px; padding: 0; font-size: 0; display: inline-grid; place-items: center; }
+  .talk-main .term-inline .term-head .talk-close::before { content: "✕"; font-size: 13px; }
 }
