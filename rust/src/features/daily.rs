@@ -356,7 +356,7 @@ pub fn daily_for(day: Option<&str>, auto: bool, project_id: Option<&str>) {
 }
 
 pub fn daily_if_missing() {
-    if !crate::cluster::cluster::is_primary() {
+    if !crate::cluster::cluster::is_primary() || crate::features::vacation::report_instead_of_daily() {
         return;
     }
     for p in config::projects() {
@@ -371,7 +371,7 @@ pub fn daily_if_missing() {
             continue;
         }
         let day = last_workday(None);
-        if !truthy(entries_of(&d, &p).get(&day)) {
+        if !truthy(entries_of(&d, &p).get(&day)) && !crate::features::vacation::skipped_daily(&d, &day) {
             daily_for(Some(&day), true, Some(&p.id));
         }
     }

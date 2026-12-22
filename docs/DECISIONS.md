@@ -384,3 +384,7 @@ The owner asked, over Telegram, to answer permissions and questions from there i
 - **Same gate as the old text mirror**: token and owner set, machine in command, and not in after-hours rest. Items that appear while resting are marked skipped and never sent later, because the mirror would not have sent them either; the push to devices is unchanged. The `permission` kind is no longer mirrored as text, so the same request does not arrive twice.
 - Would stop being valid if Claude Code changed the keys of its question dialog (see "Conversation view in Chats") or if the owner wanted permissions on Telegram during the rest hours.
 
+
+## No daily in vacation mode, a short Telegram report instead (2026-12-22)
+
+While the owner is away nobody reads the daily, so in vacation mode the board does not write it (nor backfill those days afterwards: they go to `dailySkipped`). At the daily hour, once a day including weekends, it sends him on Telegram a very short report of what happened by itself since the previous one (`vacationReportAt`, or when vacation was switched on): tasks sent by YOLO/vacation, tasks finished, half-done or with a question (from each task's history), and errors sent to the errors session (Sentry and follow-up). The 03:00 deploy and review summary stays its own message.

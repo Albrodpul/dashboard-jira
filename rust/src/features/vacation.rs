@@ -227,6 +227,110 @@ fn claim(clock: &Clock) -> bool {
     })
 }
 
+fn after(v: Option<&Value>, since: i64) -> bool {
+    v.and_then(Value::as_str).and_then(crate::core::time::parse).is_some_and(|t| t >= since)
+}
+
+fn keys_line(keys: &[String]) -> String {
+    let shown: Vec<&str> = keys.iter().take(8).map(String::as_str).collect();
+    let more = keys.len().saturating_sub(shown.len());
+    if more > 0 { format!("{} y {more} más", shown.join(", ")) } else { shown.join(", ") }
+}
+
+pub fn day_report(d: &Doc, since: i64) -> String {
+    let tasks: Vec<&Value> = d.get("tasks").and_then(Value::as_object).map(|o| o.values().collect()).unwrap_or_default();
+    let auto = |x: &&&Value| matches!(x.get("approvedVia").and_then(Value::as_str), Some("yolo" | "vacation"));
+    let sent: Vec<String> = tasks.iter().filter(auto).filter(|x| after(x.get("sentAt"), since)).filter_map(|x| x.get("key").and_then(Value::as_str).map(str::to_string)).collect();
+    let by_kind = |kind: &str| -> Vec<String> {
+        tasks
+            .iter()
+            .filter(|x| x.get("history").and_then(Value::as_array).is_some_and(|h| h.iter().any(|e| e.get("type").and_then(Value::as_str) == Some(kind) && after(e.get("at"), since))))
+            .filter_map(|x| x.get("key").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    let (done, partial, question) = (by_kind("done"), by_kind("partial"), by_kind("question"));
+    let sentry = d.get("sentry").and_then(Value::as_object).map(|o| o.values().filter(|x| x.get("approvedVia").and_then(Value::as_str) == Some("yolo") && after(x.get("at"), since)).count()).unwrap_or(0);
+    let follow = d
+        .get("followUps")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().flat_map(|r| r.get("errors").and_then(Value::as_array).cloned().unwrap_or_default()).filter(|e| e.get("approvedVia").and_then(Value::as_str) == Some("yolo") && after(e.get("decidedAt"), since)).count())
+        .unwrap_or(0);
+    let mut lines = vec!["Modo vacaciones, resumen del día (sin daily):".to_string()];
+    if sent.is_empty() && done.is_empty() && partial.is_empty() && question.is_empty() && sentry + follow == 0 {
+        lines.push("- Nada automático desde el último resumen.".into());
+        return lines.join("\n");
+    }
+    if !sent.is_empty() {
+        lines.push(format!("- {} tareas enviadas solas: {}.", sent.len(), keys_line(&sent)));
+    }
+    if !done.is_empty() {
+        lines.push(format!("- {} terminadas: {}.", done.len(), keys_line(&done)));
+    }
+    if !partial.is_empty() {
+        lines.push(format!("- {} a medias: {}.", partial.len(), keys_line(&partial)));
+    }
+    if !question.is_empty() {
+        lines.push(format!("- {} con una pregunta: {}.", question.len(), keys_line(&question)));
+    }
+    if sentry + follow > 0 {
+        lines.push(format!("- {} errores a la sesión de errores ({sentry} de Sentry, {follow} del seguimiento).", sentry + follow));
+    }
+    lines.join("\n")
+}
+
+pub fn report_instead_of_daily() -> bool {
+    if !active() {
+        return false;
+    }
+    let clock = crate::core::hours::clock();
+    if clock.min < crate::core::hours::daily_min() {
+        return true;
+    }
+    let (since, claimed) = mutate(|d| {
+        let c = d.entry("config").or_insert_with(|| json!({}));
+        if !c.is_object() {
+            *c = json!({});
+        }
+        let c = c.as_object_mut().unwrap();
+        if c.get("vacationReportDay").and_then(Value::as_str) == Some(clock.day.as_str()) {
+            return (0, false);
+        }
+        let since = c
+            .get("vacationReportAt")
+            .or_else(|| c.get("vacationAt"))
+            .and_then(Value::as_str)
+            .and_then(crate::core::time::parse)
+            .unwrap_or_else(|| crate::core::time::now_ms() - 24 * 3600 * 1000);
+        c.insert("vacationReportDay".into(), json!(clock.day));
+        c.insert("vacationReportAt".into(), json!(now()));
+        let skipped = d.entry("dailySkipped").or_insert_with(|| json!([]));
+        if let Some(a) = skipped.as_array_mut() {
+            if !a.iter().any(|x| x.as_str() == Some(clock.day.as_str())) {
+                a.push(json!(clock.day));
+            }
+            let len = a.len();
+            if len > 60 {
+                a.drain(..len - 60);
+            }
+        }
+        (since, true)
+    });
+    if claimed {
+        let text = day_report(&load(), since);
+        log("resumen del día en lugar de la daily");
+        if crate::features::telegram::token().is_some()
+            && let Err(e) = crate::features::telegram::send(&format!("Tablero: {text}"), None, &json!({ "role": "orchestrator" }))
+        {
+            log(&format!("no se pudo mandar el resumen por Telegram: {e}"));
+        }
+    }
+    true
+}
+
+pub fn skipped_daily(d: &Doc, day: &str) -> bool {
+    d.get("dailySkipped").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(day)))
+}
+
 pub fn tick() {
     let d = load();
     let clock = crate::core::hours::clock();
@@ -246,6 +350,27 @@ pub fn tick() {
 mod tests {
     use super::*;
     use crate::testkit::fresh;
+
+    #[test]
+    fn the_day_report_counts_only_automatic_work_since_the_last_one() {
+        let d: Doc = serde_json::from_value(json!({
+            "tasks": {
+                "A-1": { "key": "A-1", "approvedVia": "yolo", "sentAt": "2026-12-22T10:00:00Z", "history": [{ "type": "done", "at": "2026-12-22T12:00:00Z" }] },
+                "A-2": { "key": "A-2", "approvedVia": "board", "sentAt": "2026-12-22T10:00:00Z", "history": [{ "type": "partial", "at": "2026-12-22T12:00:00Z" }] },
+                "A-3": { "key": "A-3", "approvedVia": "yolo", "sentAt": "2026-12-20T10:00:00Z" }
+            },
+            "sentry": { "s1": { "approvedVia": "yolo", "at": "2026-12-22T11:00:00Z" }, "s2": { "approvedVia": "board", "at": "2026-12-22T11:00:00Z" } },
+            "followUps": [{ "errors": [{ "approvedVia": "yolo", "decidedAt": "2026-12-22T11:00:00Z" }] }]
+        })).unwrap();
+        let since = crate::core::time::parse("2026-12-21T17:00:00Z").unwrap();
+        let text = day_report(&d, since);
+        assert!(text.contains("1 tareas enviadas solas: A-1."), "{text}");
+        assert!(text.contains("1 terminadas: A-1."), "{text}");
+        assert!(text.contains("1 a medias: A-2."), "{text}");
+        assert!(text.contains("2 errores a la sesión de errores (1 de Sentry, 1 del seguimiento)."), "{text}");
+        assert!(!text.contains("A-3"), "{text}");
+        assert!(day_report(&Doc::new(), since).contains("Nada automático"));
+    }
 
     fn clock(day: &str, min: u32) -> Clock {
         Clock { weekday: "Mon", weekend: false, hour: min / 60, minute: min % 60, min, day: day.into() }
