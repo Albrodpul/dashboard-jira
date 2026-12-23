@@ -272,7 +272,7 @@ pub fn start() {
 
 /// Mirrors a board push to Telegram as plain text, for the kinds worth reading on the phone.
 pub fn covers(kind: &str) -> bool {
-    matches!(kind, "deploys" | "alarms" | "board" | "watchdog" | "token" | "permission") && token().is_some() && owner().is_some()
+    kind != "test" && token().is_some() && owner().is_some()
 }
 
 pub fn mirror_push(kind: &str, text: &str) {

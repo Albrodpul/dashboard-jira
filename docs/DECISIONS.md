@@ -397,6 +397,6 @@ Commits are grouped by Jira key (a task spanning several repos travels as one it
 
 A review still open (sent less than a day ago) keeps its repos out of the 03:00 deploy, so a half-done fix never ships; after a day it no longer blocks, so a forgotten review cannot freeze deploys. Both the night message and the daily vacation report say whose commits were reviewed and what was fixed.
 
-## No board push for what Telegram already says (2026-12-23)
+## Notifications go to Telegram instead of web push (2026-12-23)
 
-When Telegram is set up, the kinds it already carries (deploys, AWS alarms, board down, watchdog, token, and permissions with their buttons) are not sent as web push any more: the owner got them twice and the push usually arrived later. Every other kind still goes as web push only.
+When Telegram is set up, every notification the board used to send as web push goes to Telegram instead (permissions excepted: they already arrive with their buttons), and no web push is sent: the owner got them twice and the push usually arrived later. Without Telegram, web push works as before; the push test still uses web push.
