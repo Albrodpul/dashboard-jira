@@ -353,12 +353,20 @@ pub fn day_report_text(d: &Doc, since: i64) -> String {
     }
 }
 
+pub const REPORT_AT: &str = "20:00";
+
+pub fn report_min(d: &Doc) -> u32 {
+    let at = d.get("config").and_then(|c| c.get("vacationReportTime")).and_then(Value::as_str).unwrap_or(REPORT_AT);
+    let parsed = at.split_once(':').and_then(|(h, m)| Some((h.trim().parse::<u32>().ok()?, m.trim().parse::<u32>().ok()?))).filter(|(h, m)| *h < 24 && *m < 60);
+    parsed.map(|(h, m)| h * 60 + m).unwrap_or(20 * 60)
+}
+
 pub fn report_instead_of_daily() -> bool {
     if !active() {
         return false;
     }
     let clock = crate::core::hours::clock();
-    if clock.min < crate::core::hours::daily_min() {
+    if clock.min < report_min(&load()) {
         return true;
     }
     let (since, claimed) = mutate(|d| {
@@ -425,6 +433,16 @@ pub fn tick() {
 mod tests {
     use super::*;
     use crate::testkit::fresh;
+
+    #[test]
+    fn the_day_report_goes_out_at_eight_in_the_evening_unless_another_time_is_set() {
+        let d: Doc = serde_json::from_value(json!({ "config": {} })).unwrap();
+        assert_eq!(report_min(&d), 20 * 60);
+        let d: Doc = serde_json::from_value(json!({ "config": { "vacationReportTime": "08:30" } })).unwrap();
+        assert_eq!(report_min(&d), 8 * 60 + 30);
+        let d: Doc = serde_json::from_value(json!({ "config": { "vacationReportTime": "25:00" } })).unwrap();
+        assert_eq!(report_min(&d), 20 * 60);
+    }
 
     #[test]
     fn the_day_report_counts_only_automatic_work_since_the_last_one_without_ticket_keys() {

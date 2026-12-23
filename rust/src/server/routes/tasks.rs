@@ -614,6 +614,15 @@ pub fn handle_config(input: &Value) -> Res {
                 c.shift_remove("yoloStartAt");
             }
         }
+        if has("vacationReportTime") {
+            match input.get("vacationReportTime").and_then(Value::as_str).filter(|t| t.len() == 5 && t.as_bytes()[2] == b':') {
+                Some(t) => c.insert("vacationReportTime".into(), json!(t)),
+                None => c.shift_remove("vacationReportTime"),
+            };
+        }
+        if has("vacationReportDay") && input.get("vacationReportDay").is_some_and(Value::is_null) {
+            c.shift_remove("vacationReportDay");
+        }
         if has("reviewPeople") {
             crate::features::commit_review::set_people(c, input.get("reviewPeople").unwrap_or(&Value::Null));
         }
