@@ -228,6 +228,9 @@ pub fn send_push(kind: &str, force: bool, text: Option<&str>) -> usize {
             crate::features::telegram::mirror_push(kind, t);
         }
     }
+    if crate::features::telegram::covers(kind) {
+        return 0;
+    }
     send_push_with(kind, force, text, &post_with_ureq)
 }
 

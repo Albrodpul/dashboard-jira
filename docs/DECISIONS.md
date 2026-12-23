@@ -396,3 +396,7 @@ While vacation mode is on, the board watches the remote branches of the main pro
 Commits are grouped by Jira key (a task spanning several repos travels as one item) and by the session that owns the key's epic, looked up in the board's tasks first and in Jira otherwise. Without a key or a session, they go to the person's `fallbackArea` when it has one, else to the orchestrator to hand out. The notice asks to review against the ticket and its implications across the whole project and to fix in the tree without committing: the 03:00 run deploys the fixes. The session closes it with `board.js review-done <id> [--fixed] <text>`.
 
 A review still open (sent less than a day ago) keeps its repos out of the 03:00 deploy, so a half-done fix never ships; after a day it no longer blocks, so a forgotten review cannot freeze deploys. Both the night message and the daily vacation report say whose commits were reviewed and what was fixed.
+
+## No board push for what Telegram already says (2026-12-23)
+
+When Telegram is set up, the kinds it already carries (deploys, AWS alarms, board down, watchdog, token, and permissions with their buttons) are not sent as web push any more: the owner got them twice and the push usually arrived later. Every other kind still goes as web push only.
