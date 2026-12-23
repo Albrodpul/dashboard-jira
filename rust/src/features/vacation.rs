@@ -303,7 +303,7 @@ pub fn day_facts(d: &Doc, since: i64) -> DayFacts {
             let who = r.get("person").and_then(Value::as_str).unwrap_or("");
             let what = if titles.is_empty() { "commits sin tarea".to_string() } else { titles.join("; ") };
             match r.get("state").and_then(Value::as_str) {
-                Some("done") => format!("de {who}: {what} — {}{}", if truthy(r.get("fixed")) { "corregido: " } else { "sin cambios: " }, cut_text(r.get("note").and_then(Value::as_str).unwrap_or(""), 400)),
+                Some("done") => format!("de {who}: {what} — {}{}", if truthy(r.get("important")) { "corregido (importante, ya avisado en el momento): " } else if truthy(r.get("fixed")) { "corregido: " } else { "sin cambios: " }, cut_text(r.get("note").and_then(Value::as_str).unwrap_or(""), 400)),
                 _ => format!("de {who}: {what} — en curso"),
             }
         })

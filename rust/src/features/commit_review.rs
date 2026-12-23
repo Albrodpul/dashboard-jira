@@ -200,13 +200,13 @@ pub fn compose(g: &Group, id: &str) -> String {
     let mut lines = Vec::new();
     let what = if g.area.is_some() {
         format!(
-            "Aviso del tablero: modo vacaciones, revisión de commits de {} (encargo de Alberto; revisión {id}). {}. Revísalos contra su ticket de Jira (con sus adjuntos) y sigue sus implicaciones en todo el proyecto: otros repos, fronts, flujos de edición y datos reales. Corrige en el árbol lo que falle o falte, con sus tests. Déjalo sin commitear: lo sube la pasada de las 03:00. Sin push, sin mover la tarea en Jira y sin comentar en Jira. Al terminar: node scripts/board.js review-done {id} [--fixed] \"<qué revisaste y qué corregiste>\" (--fixed si has cambiado algo).",
+            "Aviso del tablero: modo vacaciones, revisión de commits de {} (encargo de Alberto; revisión {id}). {}. Revísalos contra su ticket de Jira (con sus adjuntos) y sigue sus implicaciones en todo el proyecto: otros repos, fronts, flujos de edición y datos reales. Corrige en el árbol lo que falle o falte, con sus tests. Déjalo sin commitear: lo sube la pasada de las 03:00. Sin push, sin mover la tarea en Jira y sin comentar en Jira. Al terminar: node scripts/board.js review-done {id} [--fixed|--important] \"<qué revisaste y qué corregiste>\". --fixed si has cambiado algo; --important si lo corregido toca seguridad, datos de clientes, dinero o algo que rompe o puede romper producción (casos de prueba, textos o limpieza no lo son): a Alberto le llega en el momento por Telegram, así que con --important escribe el texto en dos o tres frases de lenguaje normal, sin claves ni nombres de ficheros: qué fallaba y qué has corregido.",
             g.person,
             if g.fallback { "Te llegan a ti porque son suyos y no tienen clave de Jira o su epic no tiene sesión" } else { "Son de tareas de tu epic" }
         )
     } else {
         format!(
-            "Aviso del tablero: modo vacaciones, revisión de commits de {} (encargo de Alberto; revisión {id}). Estos commits no tienen clave de Jira o su epic no tiene sesión: repártelos a la sesión que toque (board.js send) con este mismo encargo: revisarlos contra su ticket y sus implicaciones en todo el proyecto y corregir en el árbol lo que falle, sin commit ni push (lo sube la pasada de las 03:00), sin mover la tarea en Jira ni comentar. Quien la cierre: node scripts/board.js review-done {id} [--fixed] \"<qué revisó y qué corrigió>\".",
+            "Aviso del tablero: modo vacaciones, revisión de commits de {} (encargo de Alberto; revisión {id}). Estos commits no tienen clave de Jira o su epic no tiene sesión: repártelos a la sesión que toque (board.js send) con este mismo encargo: revisarlos contra su ticket y sus implicaciones en todo el proyecto y corregir en el árbol lo que falle, sin commit ni push (lo sube la pasada de las 03:00), sin mover la tarea en Jira ni comentar. Quien la cierre: node scripts/board.js review-done {id} [--fixed|--important] \"<qué revisó y qué corrigió>\" (--important si lo corregido toca seguridad, datos de clientes, dinero o algo que rompe o puede romper producción; entonces el texto va a Alberto por Telegram en dos o tres frases de lenguaje normal: qué fallaba y qué se corrigió).",
             g.person
         )
     };
@@ -363,13 +363,28 @@ pub fn in_progress_repos(d: &Doc, now: i64) -> Vec<String> {
     out
 }
 
+pub fn important_text(r: &Value, deploy_tonight: bool) -> String {
+    let who = text(r, "person");
+    let titles: Vec<String> = r.get("keys").and_then(Value::as_array).map(|a| a.iter().filter_map(|k| k.get("title").and_then(Value::as_str)).filter(|t| !t.is_empty()).map(str::to_string).collect()).unwrap_or_default();
+    let about = if titles.is_empty() { String::new() } else { format!(" ({})", titles.join("; ")) };
+    let deploy = if deploy_tonight { "El arreglo está sin subir: va en el despliegue de las 03:00." } else { "El arreglo está sin subir: falta desplegarlo." };
+    format!("Tablero: corrección importante en un commit de {who}{about}.\n{}\n{deploy}", text(r, "note"))
+}
+
 pub fn finish(id: &str, fixed: bool, note: &str) -> Result<Value, String> {
+    finish_as(id, fixed, false, note)
+}
+
+pub fn finish_as(id: &str, fixed: bool, important: bool, note: &str) -> Result<Value, String> {
     mutate(|d| {
         let list = d.get_mut("commitReview").and_then(|c| c.get_mut("reviews")).and_then(Value::as_array_mut).ok_or("No hay revisiones de commits")?;
         let r = list.iter_mut().find(|r| text(r, "id") == id).ok_or_else(|| format!("No hay ninguna revisión {id}"))?;
         let o = r.as_object_mut().unwrap();
         o.insert("state".into(), json!("done"));
-        o.insert("fixed".into(), json!(fixed));
+        o.insert("fixed".into(), json!(fixed || important));
+        if important {
+            o.insert("important".into(), json!(true));
+        }
         o.insert("note".into(), json!(note));
         o.insert("doneAt".into(), json!(now()));
         Ok(r.clone())
@@ -436,6 +451,10 @@ mod tests {
         finish("crv-a", true, "fixed the guard").unwrap();
         assert!(in_progress_repos(&load(), at).is_empty());
         assert!(finish("nope", false, "").is_err());
+        let r = finish_as("crv-old", false, true, "Cualquiera podía bajar documentos ajenos. Ahora solo los del dueño.").unwrap();
+        assert_eq!(r["fixed"], json!(true));
+        let msg = important_text(&json!({ "person": "Souhail", "keys": [{ "key": "BACK-1", "title": "Documentos" }], "note": r["note"] }), true);
+        assert_eq!(msg, "Tablero: corrección importante en un commit de Souhail (Documentos).\nCualquiera podía bajar documentos ajenos. Ahora solo los del dueño.\nEl arreglo está sin subir: va en el despliegue de las 03:00.");
     }
 
     #[test]

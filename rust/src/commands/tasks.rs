@@ -586,12 +586,20 @@ pub fn review_done(args: &Args) -> Result<i32, String> {
     let rest: Vec<String> = args.from(3).to_vec();
     let id = rest.first().cloned().unwrap_or_default();
     let fixed = rest.iter().any(|w| w == "--fixed");
-    let note: String = rest.iter().skip(1).filter(|w| *w != "--fixed").cloned().collect::<Vec<_>>().join(" ").trim().to_string();
+    let important = rest.iter().any(|w| w == "--important");
+    let note: String = rest.iter().skip(1).filter(|w| *w != "--fixed" && *w != "--important").cloned().collect::<Vec<_>>().join(" ").trim().to_string();
     if !id.starts_with("crv-") || note.is_empty() {
-        return Err("Uso: board.js review-done <crv-…> [--fixed] <qué revisaste y qué corregiste>".into());
+        return Err("Uso: board.js review-done <crv-…> [--fixed|--important] <qué revisaste y qué corregiste>".into());
     }
-    crate::features::commit_review::finish(&id, fixed, &slice_chars(&note, 1200))?;
-    println!("Revisión {id} cerrada{}.", if fixed { " con correcciones (las sube la pasada de las 03:00)" } else { " sin cambios" });
+    let r = crate::features::commit_review::finish_as(&id, fixed, important, &slice_chars(&note, 1200))?;
+    println!("Revisión {id} cerrada{}.", if fixed || important { " con correcciones (las sube la pasada de las 03:00)" } else { " sin cambios" });
+    if important {
+        let text = crate::features::commit_review::important_text(&r, crate::features::vacation::active());
+        match crate::features::telegram::send(&text, None, &serde_json::json!({ "role": "orchestrator" })) {
+            Ok(_) => println!("Avisado a Alberto por Telegram."),
+            Err(e) => println!("No se pudo avisar por Telegram ({e}); quedará en el resumen del día."),
+        }
+    }
     Ok(0)
 }
 
