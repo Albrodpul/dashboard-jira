@@ -455,6 +455,7 @@ fn start_jobs() {
     every(crate::features::telegram_buttons::tick, 3 * 1000);
     every(crate::features::yolo::tick, 5 * 1000);
     every(crate::features::vacation::tick, 30 * 1000);
+    every(crate::features::commit_review::tick, 5 * 60 * 1000);
     every(crate::features::daily::daily_if_missing, 5 * 60 * 1000);
     every(|| drop(crate::features::claude_token::warn_expiry()), 3 * 60 * 60 * 1000);
     every(|| drop(crate::features::memory_sync::sync_memory()), 10 * 60 * 1000);

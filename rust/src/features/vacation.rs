@@ -172,7 +172,25 @@ fn review() -> Result<(Vec<String>, Vec<String>), String> {
 pub fn run_night(fetch: bool) -> String {
     let p = config::main_project();
     let mut lines = vec!["Modo vacaciones, pasada de las 03:00:".to_string()];
-    let (changed, notes) = changed_projects(p, fetch);
+    let (mut changed, notes) = changed_projects(p, fetch);
+    let d = load();
+    let busy = crate::features::commit_review::in_progress_repos(&d, crate::core::time::now_ms());
+    let held: Vec<String> = changed.iter().filter(|c| busy.contains(c)).cloned().collect();
+    changed.retain(|c| !busy.contains(c));
+    if !held.is_empty() {
+        log(&format!("revisión de commits en curso: no se despliega {}", held.join(", ")));
+        lines.push(format!("- Se deja para mañana, con una revisión de commits a medias: {}.", held.join(", ")));
+    }
+    let since = crate::core::time::now_ms() - 24 * 3600 * 1000;
+    let reviews = crate::features::commit_review::reviews_since(&d, since);
+    if !reviews.is_empty() {
+        let done = reviews.iter().filter(|r| r.get("state").and_then(Value::as_str) == Some("done")).count();
+        let fixed = reviews.iter().filter(|r| truthy(r.get("fixed"))).count();
+        let mut people: Vec<String> = reviews.iter().filter_map(|r| r.get("person").and_then(Value::as_str).map(str::to_string)).collect();
+        people.sort();
+        people.dedup();
+        lines.push(format!("- Revisión de commits de {}: {} terminadas ({} con correcciones, que van en este despliegue), {} en curso.", people.join(", "), done, fixed, reviews.len() - done));
+    }
     match deploy(changed) {
         Ok(Some(x)) => {
             let projects: Vec<String> = x.get("projects").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
@@ -242,11 +260,12 @@ pub struct DayFacts {
     pub partial: Vec<String>,
     pub question: Vec<String>,
     pub errors: Vec<String>,
+    pub reviews: Vec<String>,
 }
 
 impl DayFacts {
     fn empty(&self) -> bool {
-        self.sent.is_empty() && self.done.is_empty() && self.partial.is_empty() && self.question.is_empty() && self.errors.is_empty()
+        self.sent.is_empty() && self.done.is_empty() && self.partial.is_empty() && self.question.is_empty() && self.errors.is_empty() && self.reviews.is_empty()
     }
 }
 
@@ -277,7 +296,19 @@ pub fn day_facts(d: &Doc, since: i64) -> DayFacts {
             }
         }
     }
-    DayFacts { sent, done: by_kind("done"), partial: by_kind("partial"), question: by_kind("question"), errors }
+    let reviews = crate::features::commit_review::reviews_since(d, since)
+        .iter()
+        .map(|r| {
+            let titles: Vec<String> = r.get("keys").and_then(Value::as_array).map(|a| a.iter().filter_map(|k| k.get("title").and_then(Value::as_str)).filter(|t| !t.is_empty()).map(|t| cut_text(t, 100)).collect()).unwrap_or_default();
+            let who = r.get("person").and_then(Value::as_str).unwrap_or("");
+            let what = if titles.is_empty() { "commits sin tarea".to_string() } else { titles.join("; ") };
+            match r.get("state").and_then(Value::as_str) {
+                Some("done") => format!("de {who}: {what} — {}{}", if truthy(r.get("fixed")) { "corregido: " } else { "sin cambios: " }, cut_text(r.get("note").and_then(Value::as_str).unwrap_or(""), 400)),
+                _ => format!("de {who}: {what} — en curso"),
+            }
+        })
+        .collect();
+    DayFacts { sent, done: by_kind("done"), partial: by_kind("partial"), question: by_kind("question"), errors, reviews }
 }
 
 pub fn day_report(d: &Doc, since: i64) -> String {
@@ -287,7 +318,7 @@ pub fn day_report(d: &Doc, since: i64) -> String {
         lines.push("- Nada automático desde el último resumen.".into());
         return lines.join("\n");
     }
-    for (n, what) in [(f.sent.len(), "tareas enviadas solas"), (f.done.len(), "terminadas"), (f.partial.len(), "a medias"), (f.question.len(), "con una pregunta"), (f.errors.len(), "errores a la sesión de errores")] {
+    for (n, what) in [(f.sent.len(), "tareas enviadas solas"), (f.done.len(), "terminadas"), (f.partial.len(), "a medias"), (f.question.len(), "con una pregunta"), (f.errors.len(), "errores a la sesión de errores"), (f.reviews.len(), "revisiones de commits de compañeros")] {
         if n > 0 {
             lines.push(format!("- {n} {what}."));
         }
@@ -298,12 +329,13 @@ pub fn day_report(d: &Doc, since: i64) -> String {
 fn report_prompt(f: &DayFacts) -> String {
     let block = |name: &str, v: &[String]| if v.is_empty() { String::new() } else { format!("{name}:\n{}\n\n", v.iter().map(|x| format!("- {x}")).collect::<Vec<_>>().join("\n")) };
     format!(
-        "Redacta un resumen para Telegram de lo que el tablero y las sesiones han hecho solos hoy mientras el dueño está de vacaciones. En español, tuteando, 5 a 8 líneas como mucho, frases cortas y naturales, sin Markdown, sin claves de tickets ni nombres de ficheros. Agrupa por tema lo que se ha avanzado y di en una línea lo que necesita su atención (lo que quedó a medias o con una pregunta). Si algo falta por desplegar o revisar, dilo. No inventes nada fuera de estos datos. Responde solo con el texto.\n\n{}{}{}{}{}",
+        "Redacta un resumen para Telegram de lo que el tablero y las sesiones han hecho solos hoy mientras el dueño está de vacaciones. En español, tuteando, 5 a 8 líneas como mucho, frases cortas y naturales, sin Markdown, sin claves de tickets ni nombres de ficheros. Agrupa por tema lo que se ha avanzado y di en una línea lo que necesita su atención (lo que quedó a medias o con una pregunta). Si algo falta por desplegar o revisar, dilo; de las revisiones de commits de compañeros, di de quién y qué se corrigió. No inventes nada fuera de estos datos. Responde solo con el texto.\n\n{}{}{}{}{}{}",
         block("Tareas enviadas solas (título)", &f.sent),
         block("Terminadas (título — lo que contó la sesión)", &f.done),
         block("A medias (título — motivo)", &f.partial),
         block("Con una pregunta (título — pregunta)", &f.question),
-        block("Errores enviados a la sesión de errores", &f.errors)
+        block("Errores enviados a la sesión de errores", &f.errors),
+        block("Revisiones de commits de compañeros (autor: tareas — resultado)", &f.reviews)
     )
 }
 

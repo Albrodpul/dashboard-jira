@@ -614,6 +614,9 @@ pub fn handle_config(input: &Value) -> Res {
                 c.shift_remove("yoloStartAt");
             }
         }
+        if has("reviewPeople") {
+            crate::features::commit_review::set_people(c, input.get("reviewPeople").unwrap_or(&Value::Null));
+        }
         if has("paused") {
             let on = is_true(input, "paused");
             c.insert("paused".into(), json!(on));

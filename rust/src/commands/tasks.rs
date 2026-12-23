@@ -582,6 +582,19 @@ pub fn vacation_report(_args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+pub fn review_done(args: &Args) -> Result<i32, String> {
+    let rest: Vec<String> = args.from(3).to_vec();
+    let id = rest.first().cloned().unwrap_or_default();
+    let fixed = rest.iter().any(|w| w == "--fixed");
+    let note: String = rest.iter().skip(1).filter(|w| *w != "--fixed").cloned().collect::<Vec<_>>().join(" ").trim().to_string();
+    if !id.starts_with("crv-") || note.is_empty() {
+        return Err("Uso: board.js review-done <crv-…> [--fixed] <qué revisaste y qué corregiste>".into());
+    }
+    crate::features::commit_review::finish(&id, fixed, &slice_chars(&note, 1200))?;
+    println!("Revisión {id} cerrada{}.", if fixed { " con correcciones (las sube la pasada de las 03:00)" } else { " sin cambios" });
+    Ok(0)
+}
+
 pub fn yolo_at(args: &Args) -> Result<i32, String> {
     use crate::core::time::{iso, madrid, madrid_hhmm, now_ms};
     let words = args.rest(3);
