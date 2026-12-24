@@ -83,7 +83,7 @@ pub fn review_hours(t: Option<&Clock>) -> bool {
     !t.weekend && t.min >= crate::core::hours::start_min() && t.min <= crate::core::hours::end_min()
 }
 
-fn last_of(d: &Doc) -> Option<String> {
+pub fn last_of(d: &Doc) -> Option<String> {
     let review = d.get("lastReview").and_then(|r| r.get("at")).filter(|a| truthy(Some(a)));
     let report = d.get("reports").and_then(|r| r.get(0)).and_then(|r| r.get("at")).filter(|a| truthy(Some(a)));
     review.or(report).and_then(Value::as_str).map(str::to_string)

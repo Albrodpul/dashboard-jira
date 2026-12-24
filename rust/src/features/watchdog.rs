@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -16,8 +16,11 @@ const WAITING_MIN: f64 = 4.0;
 const REPEAT_MIN: i64 = 15;
 const TYPING_MIN: f64 = 4.0;
 const RENOTIFY_MS: i64 = 2 * 3600000;
+const JIRA_LATE_MIN: i64 = 15;
 const TAIL: u64 = 256 * 1024;
 const DISMISS_KEEP_MS: i64 = 24 * 3600000;
+
+static JIRA_LATE_SEEN: Mutex<Option<String>> = Mutex::new(None);
 
 static NOTICE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(Aviso del (?:tablero|arranque):[^\n<]*)").unwrap());
 static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\[envío E[0-9]+\]\s*").unwrap());
@@ -173,6 +176,29 @@ pub fn findings(s: &Value, d: &Doc) -> Vec<Value> {
     out
 }
 
+pub fn jira_late_minutes(last_ms: Option<i64>, now: i64, into_workday: i64) -> Option<i64> {
+    let late = last_ms.map_or(into_workday, |l| ((now - l) / 60000).min(into_workday));
+    (late >= JIRA_LATE_MIN).then_some(late)
+}
+
+fn jira_late(d: &Doc) -> Option<Value> {
+    let clock = crate::core::hours::clock();
+    let watching = crate::core::config::main_project().jira.is_some() && !d.get("config").is_some_and(|c| truthy(c.get("paused"))) && crate::features::jira_watch::review_hours(Some(&clock));
+    let last = crate::features::jira_watch::last_of(d);
+    let late = if watching { jira_late_minutes(last.as_deref().and_then(parse), now_ms(), i64::from(clock.min) - i64::from(crate::core::hours::start_min())) } else { None };
+    let mut seen = JIRA_LATE_SEEN.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(late) = late else {
+        *seen = None;
+        return None;
+    };
+    let key = format!("jira|{}|{}", clock.day, last.unwrap_or_default());
+    if seen.as_deref() != Some(key.as_str()) {
+        *seen = Some(key);
+        return None;
+    }
+    Some(finding(key, "jira", None, None, format!("Jira lleva {late} min sin revisarse"), "La sesión de reporte no contesta o no se abre: mira mailman.log y host.log.".into()))
+}
+
 fn board_notice(f: &Value) -> String {
     format!(
         "Aviso del tablero: el vigilante ha visto un fallo del tablero. {}. {} Revisa la causa en el código del tablero y arréglala; si no es un fallo del tablero, cuéntaselo a Alberto.",
@@ -239,7 +265,10 @@ pub fn tick() {
         return;
     }
     let s = crate::server::state::state();
-    let fresh = apply(&findings(&s, &load()));
+    let d = load();
+    let mut found = findings(&s, &d);
+    found.extend(jira_late(&d));
+    let fresh = apply(&found);
     for f in fresh {
         let title = js_text(f.get("title"));
         crate::server::push::send_push("watchdog", true, Some(&title));
@@ -268,6 +297,15 @@ pub fn for_page(d: &Doc) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jira_is_late_after_fifteen_minutes_counted_from_the_start_of_the_day() {
+        let now = 100 * 60000;
+        assert_eq!(jira_late_minutes(Some(now - 60000), now, 300), None);
+        assert_eq!(jira_late_minutes(Some(now - 30 * 60000), now, 300), Some(30));
+        assert_eq!(jira_late_minutes(Some(now - 900 * 60000), now, 5), None);
+        assert_eq!(jira_late_minutes(None, now, 20), Some(20));
+    }
     use crate::core::time::iso;
 
     fn ago(min: i64) -> String {
