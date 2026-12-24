@@ -402,3 +402,9 @@ A review still open (sent less than a day ago) keeps its repos out of the 03:00 
 ## Notifications go to Telegram instead of web push (2026-12-23)
 
 When Telegram is set up, every notification the board used to send as web push goes to Telegram instead (permissions excepted: they already arrive with their buttons), and no web push is sent: the owner got them twice and the push usually arrived later. Without Telegram, web push works as before; the push test still uses web push.
+
+## The hosted session list is written atomically and under a lock (2026-12-24)
+
+`host-sessions.json` is read, changed and written by both the server and the session host. It used to be a plain overwrite with no lock: when two sessions opened at the same moment the list ended up empty (most likely one writer read the half-written file as "no sessions" and saved that back). An empty list then looked like "nothing is running", so the host was restarted to pick up new code in the middle of work, every session closed, and none could be reopened because only listed conversations are opened by the host.
+
+Now every change goes through `edit_config` (file lock shared by both processes, write to a side file and rename), an unreadable list falls back to `host-sessions.previous.json`, and the automatic host refresh never treats an empty list, or a running session the board does not know about but that wrote output in the last two minutes, as quiet.

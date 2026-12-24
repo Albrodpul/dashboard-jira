@@ -334,15 +334,68 @@ pub fn binary_build() -> Option<String> {
     Some(format!("{}-{}", mtime_ms(&meta), meta.len()))
 }
 
-pub fn read_config() -> Vec<Value> {
-    match std::fs::read_to_string(&*CONFIG_FILE).ok().and_then(|t| json::parse(&t)) {
-        Some(Value::Array(list)) => list,
-        _ => Vec::new(),
+fn config_side_file(suffix: &str) -> PathBuf {
+    CONFIG_FILE.with_file_name(format!("host-sessions.{suffix}"))
+}
+
+fn list_in(path: &std::path::Path) -> Option<Vec<Value>> {
+    match std::fs::read_to_string(path).ok().and_then(|t| json::parse(&t)) {
+        Some(Value::Array(list)) => Some(list),
+        _ => None,
     }
 }
 
-pub fn write_config(list: &[Value]) {
-    let _ = std::fs::write(&*CONFIG_FILE, json::stringify_pretty(&Value::Array(list.to_vec()), 1));
+pub fn read_config() -> Vec<Value> {
+    if let Some(list) = list_in(&CONFIG_FILE) {
+        return list;
+    }
+    if !CONFIG_FILE.exists() {
+        return Vec::new();
+    }
+    log("host-sessions.json no se puede leer: uso la copia anterior");
+    list_in(&config_side_file("previous.json")).unwrap_or_default()
+}
+
+fn write_config(list: &[Value]) -> std::io::Result<()> {
+    let next = config_side_file("next.json");
+    std::fs::write(&next, json::stringify_pretty(&Value::Array(list.to_vec()), 1))?;
+    if list_in(&CONFIG_FILE).is_some_and(|l| !l.is_empty()) {
+        let _ = std::fs::copy(&*CONFIG_FILE, config_side_file("previous.json"));
+    }
+    std::fs::rename(&next, &*CONFIG_FILE)
+}
+
+pub fn edit_config<R>(f: impl FnOnce(&mut Vec<Value>) -> R) -> R {
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(config_side_file("lock")).and_then(|l| l.lock().map(|_| l));
+    if let Err(e) = &lock {
+        log(&format!("no pude bloquear host-sessions.json: {e}"));
+    }
+    let before = read_config();
+    let mut list = before.clone();
+    let out = f(&mut list);
+    if list != before
+        && let Err(e) = write_config(&list)
+    {
+        log(&format!("no pude guardar host-sessions.json: {e}"));
+    }
+    out
+}
+
+fn edit_entry(conversation: &str, f: impl FnOnce(&mut Map<String, Value>)) -> bool {
+    edit_config(|list| match list.iter_mut().find(|x| x.get("conversation").and_then(Value::as_str) == Some(conversation)).and_then(Value::as_object_mut) {
+        Some(o) => {
+            f(o);
+            true
+        }
+        None => false,
+    })
+}
+
+pub fn set_agent_model(conversation: &str, agent: &str, model: &str) -> bool {
+    edit_entry(conversation, |o| {
+        o.insert("agent".into(), json!(agent));
+        o.insert("model".into(), json!(model));
+    })
 }
 
 fn log(message: &str) {
@@ -492,13 +545,9 @@ fn spawn(entry: &Value, notify: bool) -> bool {
     }
     let args = agent.hosted_args(&Value::Object(options));
     if truthy(entry.get("fresh")) {
-        let mut list = read_config();
-        if let Some(e) = list.iter_mut().find(|x| x.get("conversation").map(|c| text(Some(c))).as_deref() == Some(conversation.as_str()))
-            && let Some(o) = e.as_object_mut()
-        {
+        edit_entry(&conversation, |o| {
             o.remove("fresh");
-        }
-        write_config(&list);
+        });
     }
     let cli = agent.cli();
     let (exe, full_args) = agent.command(&args, Some(&cli));
@@ -561,11 +610,10 @@ fn spawn(entry: &Value, notify: bool) -> bool {
 }
 
 fn record_process(conversation: &str, pid: Option<u32>, started_ms: i64) {
-    let mut list = read_config();
-    let Some(o) = list.iter_mut().find(|x| x.get("conversation").and_then(|c| c.as_str()) == Some(conversation)).and_then(|x| x.as_object_mut()) else { return };
-    o.insert("pid".into(), json!(pid));
-    o.insert("startedMs".into(), json!(started_ms));
-    write_config(&list);
+    edit_entry(conversation, |o| {
+        o.insert("pid".into(), json!(pid));
+        o.insert("startedMs".into(), json!(started_ms));
+    });
 }
 
 fn read_output(mut reader: Box<dyn Read + Send>, conversation: &str, generation: u64) {
@@ -821,8 +869,7 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
         ("GET", "/sessions") => (200, summary()),
         ("GET", "/version") => (200, json!({ "head": *HOST_HEAD, "startedAt": *HOST_STARTED, "build": *HOST_BUILD })),
         ("POST", "/start") => {
-            let mut list = read_config();
-            let mut e = match list.iter().find(|x| same_conversation(x, input)) {
+            let mut e = match read_config().iter().find(|x| same_conversation(x, input)) {
                 Some(e) => e.clone(),
                 None => {
                     if !truthy(input.get("conversation")) || !truthy(input.get("name")) {
@@ -830,8 +877,11 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
                     }
                     let mut e = json!({ "conversation": input["conversation"], "name": input["name"], "cwd": if truthy(input.get("cwd")) { input["cwd"].clone() } else { Value::Null }, "fresh": truthy(input.get("fresh")), "at": crate::core::time::now() });
                     with_agent(&mut e, input);
-                    list.push(e.clone());
-                    write_config(&list);
+                    edit_config(|list| {
+                        if !list.iter().any(|x| same_conversation(x, input)) {
+                            list.push(e.clone());
+                        }
+                    });
                     e
                 }
             };
@@ -839,11 +889,9 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
                 return (200, json!({ "waiting": true }));
             }
             if truthy(e.get("onDemand")) {
-                let mut again = read_config();
-                if let Some(o) = again.iter_mut().find(|x| same_conversation(x, &e)).and_then(|x| x.as_object_mut()) {
+                edit_entry(&text(e.get("conversation")), |o| {
                     o.remove("onDemand");
-                }
-                write_config(&again);
+                });
                 if let Some(o) = e.as_object_mut() {
                     o.remove("onDemand");
                 }
@@ -854,8 +902,7 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
         ("POST", "/stop") => (200, json!({ "stopped": stop(&text(input.get("conversation"))) })),
         ("POST", "/release") => {
             stop(&text(input.get("conversation")));
-            let kept: Vec<Value> = read_config().into_iter().filter(|x| !same_conversation(x, input)).collect();
-            write_config(&kept);
+            edit_config(|list| list.retain(|x| !same_conversation(x, input)));
             (200, json!({ "ok": true }))
         }
         ("POST", "/input") => {
@@ -979,22 +1026,18 @@ fn watch_primary() {
         }
         return;
     }
-    let mut list = read_config();
-    let mut changed = false;
-    for i in 0..list.len() {
-        if !truthy(list[i].get("waitingForVsCode")) {
+    for mut e in read_config() {
+        let conversation = text(e.get("conversation"));
+        if !truthy(e.get("waitingForVsCode")) || vs_code_has(&conversation) {
             continue;
         }
-        if !vs_code_has(&text(list[i].get("conversation"))) {
-            if let Some(o) = list[i].as_object_mut() {
-                o.remove("waitingForVsCode");
-            }
-            changed = true;
-            spawn(&list[i].clone(), true);
+        edit_entry(&conversation, |o| {
+            o.remove("waitingForVsCode");
+        });
+        if let Some(o) = e.as_object_mut() {
+            o.remove("waitingForVsCode");
         }
-    }
-    if changed {
-        write_config(&list);
+        spawn(&e, true);
     }
 }
 
@@ -1313,11 +1356,9 @@ pub fn hosted_conversations() -> Vec<String> {
 }
 
 pub fn mark_on_demand(conversation: &str) {
-    let mut list = read_config();
-    if let Some(o) = list.iter_mut().find(|x| x.get("conversation").and_then(|c| c.as_str()) == Some(conversation)).and_then(|x| x.as_object_mut()) {
+    edit_entry(conversation, |o| {
         o.insert("onDemand".into(), Value::Bool(true));
-    }
-    write_config(&list);
+    });
 }
 
 fn conversation_root(conversation: &str) -> Option<PathBuf> {
@@ -1326,9 +1367,8 @@ fn conversation_root(conversation: &str) -> Option<PathBuf> {
 }
 
 pub fn adopt(conversation: &str, name: &str) {
-    let mut list = read_config();
     let cwd = conversation_root(conversation).map(|p| p.to_string_lossy().to_string());
-    match list.iter_mut().find(|x| x.get("conversation").and_then(|c| c.as_str()) == Some(conversation)) {
+    edit_config(|list| match list.iter_mut().find(|x| x.get("conversation").and_then(|c| c.as_str()) == Some(conversation)) {
         None => {
             let mut e = Map::new();
             e.insert("conversation".into(), json!(conversation));
@@ -1349,16 +1389,15 @@ pub fn adopt(conversation: &str, name: &str) {
                 o.insert("cwd".into(), json!(c));
             }
         }
-    }
-    write_config(&list);
+    });
 }
 
 pub fn mark_waiting(conversation: &str, name: &str) {
-    let mut list = read_config();
-    if !list.iter().any(|x| x.get("conversation").and_then(|c| c.as_str()) == Some(conversation)) {
-        list.push(json!({ "conversation": conversation, "name": name, "at": crate::core::time::now(), "waitingForVsCode": true }));
-    }
-    write_config(&list);
+    edit_config(|list| {
+        if !list.iter().any(|x| x.get("conversation").and_then(|c| c.as_str()) == Some(conversation)) {
+            list.push(json!({ "conversation": conversation, "name": name, "at": crate::core::time::now(), "waitingForVsCode": true }));
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1644,6 +1683,37 @@ mod tests {
         assert_eq!(list[0]["onDemand"], true);
         assert_eq!(list[1]["onDemand"], true);
         assert_eq!(hosted_conversations(), vec!["c2".to_string()]);
+    }
+
+    #[test]
+    fn sessions_opened_at_the_same_time_do_not_wipe_the_list() {
+        let _g = crate::testkit::fresh();
+        for i in 0..40 {
+            mark_waiting(&format!("base-{i}"), "Base");
+        }
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                s.spawn(move || {
+                    for i in 0..15 {
+                        mark_waiting(&format!("new-{t}-{i}"), "Nueva");
+                        record_process(&format!("base-{i}"), Some(t), 1);
+                        assert!(read_config().len() >= 40);
+                    }
+                });
+            }
+        });
+        assert_eq!(read_config().len(), 40 + 8 * 15);
+    }
+
+    #[test]
+    fn a_broken_list_falls_back_to_the_previous_copy() {
+        let _g = crate::testkit::fresh();
+        mark_waiting("c1", "Pagos");
+        mark_waiting("c2", "Tablero");
+        std::fs::write(&*CONFIG_FILE, "").unwrap();
+        assert_eq!(read_config().len(), 1);
+        mark_waiting("c3", "Landing");
+        assert_eq!(read_config().iter().map(|x| x["conversation"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["c1", "c3"]);
     }
 
     #[test]

@@ -21,6 +21,18 @@ pub fn host_is_behind(host_build: Option<&str>) -> bool {
     host_build != Some(current.as_str())
 }
 
+pub fn all_quiet(hosted: &[Value], live: &HashMap<String, &Value>, now: i64) -> bool {
+    !hosted.is_empty()
+        && hosted.iter().filter(|h| truthy(h.get("running"))).all(|h| match live.get(h.get("conversation").and_then(|c| c.as_str()).unwrap_or("")) {
+            None => silent_for(h, now, QUIET_OUTPUT_MS),
+            Some(l) if l.get("status").is_none_or(Value::is_null) && truthy(l.get("agent")) => match l.get("activity").and_then(Value::as_str) {
+                Some(a) => a == "idle",
+                None => silent_for(h, now, QUIET_OUTPUT_MS),
+            },
+            Some(l) => l.get("status").and_then(|x| x.as_str()) == Some("idle") && !truthy(l.get("background")),
+        })
+}
+
 pub fn refresh_host_when_quiet() {
     use crate::sessions::host::{ensure_host, host_request};
     let version = host_request("GET", "/version", None).ok();
@@ -37,14 +49,7 @@ pub fn refresh_host_when_quiet() {
     let s = crate::server::state::state();
     let live: HashMap<String, &Value> = s.get("sessions").and_then(|x| x.get("list")).and_then(|l| l.as_array()).into_iter().flatten().map(|x| (x.get("conversation").and_then(|c| c.as_str()).unwrap_or("").to_string(), x)).collect();
     let now = crate::core::time::now_ms();
-    let quiet = hosted.iter().filter(|h| truthy(h.get("running"))).all(|h| match live.get(h.get("conversation").and_then(|c| c.as_str()).unwrap_or("")) {
-        None => true,
-        Some(l) if l.get("status").is_none_or(Value::is_null) && truthy(l.get("agent")) => match l.get("activity").and_then(Value::as_str) {
-            Some(a) => a == "idle",
-            None => silent_for(h, now, QUIET_OUTPUT_MS),
-        },
-        Some(l) => l.get("status").and_then(|x| x.as_str()) == Some("idle") && !truthy(l.get("background")),
-    });
+    let quiet = all_quiet(&hosted, &live, now);
     let asking = s.get("permissions").and_then(|p| p.get("pending")).and_then(|p| p.as_array()).is_some_and(|p| !p.is_empty());
     let checks = if quiet && !asking { QUIET_CHECKS.fetch_add(1, Ordering::SeqCst) + 1 } else {
         QUIET_CHECKS.store(0, Ordering::SeqCst);
@@ -70,6 +75,17 @@ mod tests {
         assert!(!host_is_behind(Some(&current)));
         assert!(host_is_behind(Some("0-0")));
         assert!(host_is_behind(None));
+    }
+
+    #[test]
+    fn an_empty_list_or_an_unknown_talking_session_never_counts_as_quiet() {
+        let now = 1_000_000;
+        let none = HashMap::new();
+        assert!(!all_quiet(&[], &none, now));
+        let talking = serde_json::json!({ "conversation": "a", "running": true, "lastOutputMs": now - 5_000 });
+        assert!(!all_quiet(&[talking.clone()], &none, now));
+        let idle = serde_json::json!({ "status": "idle" });
+        assert!(all_quiet(&[talking], &HashMap::from([("a".to_string(), &idle)]), now));
     }
 
     #[test]

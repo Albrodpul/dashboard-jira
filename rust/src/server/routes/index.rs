@@ -363,12 +363,7 @@ pub fn set_gemini_model(conversation: &str, family: Option<&str>, effort: Option
             }
         }
     });
-    let mut list = host::read_config();
-    if let Some(o) = list.iter_mut().find(|x| x.get("conversation").and_then(Value::as_str) == Some(conversation)).and_then(Value::as_object_mut) {
-        o.insert("agent".into(), json!(antigravity::ID));
-        o.insert("model".into(), json!(model));
-        host::write_config(&list);
-    }
+    host::set_agent_model(conversation, antigravity::ID, &model);
     Ok(json!({ "model": model, "agent": antigravity::ID }))
 }
 
