@@ -238,6 +238,17 @@ fn a_failed_delivery_leaves_the_task_por_enviar_with_the_error_retries_a_bounded
 }
 
 #[test]
+fn a_message_between_sessions_that_used_up_its_attempts_can_be_retried() {
+    let _rig = stub_env(plain());
+    let failed = json!({ "error": "no aparece", "at": OLD, "attempts": mailman::MAX_ATTEMPTS });
+    reset(json!({}), json!({ "relays": [{ "id": "rel-1", "area": "payments", "text": "hola", "createdAt": OLD, "delivery": failed }] }));
+    assert_eq!(mailman::collect(&load(), None).len(), 0);
+    assert!(!mailman::retry(&json!({ "kind": "relay", "id": "rel-2" })));
+    assert!(mailman::retry(&json!({ "kind": "relay", "id": "rel-1" })));
+    assert_eq!(mailman::collect(&load(), None).len(), 1);
+}
+
+#[test]
 fn a_session_that_does_not_open_or_does_not_exist_keeps_the_task_por_enviar_without_typing() {
     let rig = stub_env(plain());
     rig.areas.lock().unwrap()[0]["open"] = json!(false);

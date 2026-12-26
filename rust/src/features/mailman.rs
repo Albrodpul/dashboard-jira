@@ -1337,6 +1337,7 @@ pub fn retry(input: &Value) -> bool {
             "task" | "stop" => clear(d.get_mut("tasks").and_then(|t| t.get_mut(&id))),
             "answer" => clear(d.get_mut("tasks").and_then(|t| t.get_mut(&id)).and_then(|t| t.get_mut("answer"))),
             "deployment" => clear(d.get_mut("deployments").and_then(Value::as_array_mut).and_then(|a| a.iter_mut().find(|x| joined(x.get("id")) == id))),
+            "relay" => clear(d.get_mut("relays").and_then(Value::as_array_mut).and_then(|a| a.iter_mut().find(|x| joined(x.get("id")) == id))),
             "sentry" => clear(d.get_mut("sentry").and_then(|s| s.get_mut(&id))),
             "error" => {
                 for r in d.get_mut("followUps").and_then(Value::as_array_mut).into_iter().flatten() {

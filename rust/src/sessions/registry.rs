@@ -815,15 +815,25 @@ pub fn session_token() -> Option<String> {
     TOKEN_LINE.captures(&body).map(|m| m[1].to_string())
 }
 
+fn host_start(conversation: &str) -> Option<Value> {
+    if crate::sessions::host::hosted_conversations().iter().any(|x| x == conversation) {
+        return Some(json!({ "conversation": conversation }));
+    }
+    if !crate::agents::index::is_antigravity(conversation) {
+        return None;
+    }
+    let routes = load_routes();
+    let area = routes.get("areas").and_then(Value::as_object).and_then(|a| a.values().find(|x| str_of(x, "conversation") == Some(conversation)));
+    let name = area.and_then(|a| str_of(a, "session").filter(|n| !n.is_empty()).or_else(|| str_of(a, "title"))).unwrap_or("Gemini");
+    Some(json!({ "conversation": conversation, "name": name }))
+}
+
 pub fn open_in_vs_code(conversation: Option<&str>) {
     let conversation = conversation.filter(|c| !c.is_empty());
-    if let Some(c) = conversation
-        && crate::sessions::host::hosted_conversations().iter().any(|x| x == c)
-    {
-        let c = c.to_string();
+    if let Some(body) = conversation.and_then(host_start) {
         std::thread::spawn(move || {
             crate::sessions::host::ensure_host();
-            let _ = crate::sessions::host::host_request("POST", "/start", Some(&json!({ "conversation": c })));
+            let _ = crate::sessions::host::host_request("POST", "/start", Some(&body));
         });
         return;
     }
@@ -1008,6 +1018,23 @@ mod tests {
         assert!(!live_sessions().unwrap().iter().any(|x| x["conversation"] == json!(gem)));
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn a_gemini_session_missing_from_the_hosted_list_is_opened_by_the_host_and_a_claude_one_is_not() {
+        let _g = crate::testkit::fresh();
+        let gem = "11111111-2222-4333-8444-000000000601";
+        let claude = "11111111-2222-4333-8444-000000000602";
+        let hosted = "11111111-2222-4333-8444-000000000603";
+        std::fs::write(crate::core::data::DATA_DIR.join("host-sessions.json"), json::stringify(&json!([{ "conversation": hosted, "name": "H" }]))).unwrap();
+        change_routes(|r| {
+            r["areas"]["gem"] = json!({ "title": "Gem", "session": "Gem dos", "conversation": gem, "agent": "antigravity", "model": "gemini-4-neon-medium" });
+            r["areas"]["claude"] = json!({ "title": "Claude", "conversation": claude });
+        });
+        assert_eq!(host_start(gem), Some(json!({ "conversation": gem, "name": "Gem dos" })));
+        assert_eq!(host_start(claude), None);
+        assert_eq!(host_start(hosted), Some(json!({ "conversation": hosted })));
+        let _ = std::fs::remove_file(crate::core::data::DATA_DIR.join("host-sessions.json"));
     }
 
     #[test]

@@ -409,6 +409,8 @@ When Telegram is set up, every notification the board used to send as web push g
 
 Now every change goes through `edit_config` (file lock shared by both processes, write to a side file and rename), an unreadable list falls back to `host-sessions.previous.json`, and the automatic host refresh never treats an empty list, or a running session the board does not know about but that wrote output in the last two minutes, as quiet.
 
+A Gemini session that is not in that list is still opened by the host. VS Code cannot resume a Gemini conversation, so falling back to it (what a Claude session outside the list does) left deliveries failing with "not opened in 2 minutes". Its name and model come from its area, and opening it puts it back in the list.
+
 ## The watchdog tells the owner when Jira stops being reviewed (2026-12-24)
 
 If no review (with or without news) has been recorded for 15 minutes of the workday, and the watch is not paused, the watchdog raises an alert: Telegram for the owner and a notice for the board session. It needs two consecutive checks (2 minutes apart), so waking the computer up does not trigger it. Until now a reporter session that would not open only left lines in `mailman.log`, and half an hour went by with nobody told.
