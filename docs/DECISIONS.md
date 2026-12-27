@@ -411,6 +411,10 @@ Now every change goes through `edit_config` (file lock shared by both processes,
 
 A Gemini session that is not in that list is still opened by the host. VS Code cannot resume a Gemini conversation, so falling back to it (what a Claude session outside the list does) left deliveries failing with "not opened in 2 minutes". Its name and model come from its area, and opening it puts it back in the list.
 
+## A follow-up request names itself in its notice (2026-12-27)
+
+The notice for "ask for a summary now" was the same text for every request, so asking for beta and then production within 15 minutes looked to the watchdog like one notice delivered twice. It now carries the environment and the request id: different requests differ, and the same request sent twice is still reported.
+
 ## The watchdog tells the owner when Jira stops being reviewed (2026-12-24)
 
 If no review (with or without news) has been recorded for 15 minutes of the workday, and the watch is not paused, the watchdog raises an alert: Telegram for the owner and a notice for the board session. It needs two consecutive checks (2 minutes apart), so waking the computer up does not trigger it. Until now a reporter session that would not open only left lines in `mailman.log`, and half an hour went by with nobody told.

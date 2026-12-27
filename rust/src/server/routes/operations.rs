@@ -1,6 +1,5 @@
 //! Port of src/server/routes/operations.js.
 
-use std::sync::LazyLock;
 
 use serde_json::{Map, Value, json};
 
@@ -18,13 +17,15 @@ pub const ENVIRONMENT_NAME: [(&str, &str); 3] = [("develop", "develop"), ("produ
 const ENVIRONMENTS: [&str; 3] = ["develop", "production", "both"];
 const VERSIONS: [&str; 3] = ["z", "y", "x"];
 
-static FOLLOW_UP_NOTICE: LazyLock<String> = LazyLock::new(|| {
+fn follow_up_notice(request: &Value) -> String {
+    let place = if str_of(request, "environment") == "production" { "producción" } else { "beta" };
     format!(
-        "Aviso del tablero: {} pide ahora un resumen de seguimiento. Compruébalo con «{} followup-status» (campo request, con el entorno) y sigue «Pedido desde el tablero» de .claude/commands/seguimiento.md.",
+        "Aviso del tablero: {} pide ahora un resumen de seguimiento de {place} (petición {}). Compruébalo con «{} followup-status» (campo request, con el entorno) y sigue «Pedido desde el tablero» de .claude/commands/seguimiento.md.",
         me_name(),
+        str_of(request, "id"),
         config::cli()
     )
-});
+}
 
 fn stamp(at: &str, n: usize) -> String {
     at.chars().filter(char::is_ascii_digit).take(n).collect()
@@ -292,16 +293,16 @@ pub fn handle_follow_up_error(input: &Value) -> Res {
     ok()
 }
 
-fn wake_follow_up_for(id: Value) {
+fn wake_follow_up_for(request: Value) {
     let current = || state().get("followUpStatus").cloned().unwrap_or(Value::Null);
     let e = current();
     if !truthy(Some(&e)) || !is_uuid(&text_or_empty(e.get("conversation"))) {
         return;
     }
     let Some(e) = open_and_wait(e, &current) else { return };
-    let ok = wake_session(&js_string(e.get("session")), Some(&FOLLOW_UP_NOTICE));
+    let ok = wake_session(&js_string(e.get("session")), Some(&follow_up_notice(&request)));
     mutate(|d| {
-        if let Some(r) = d.get_mut("followUpRequest").filter(|r| r.is_object() && r.get("id") == Some(&id)) {
+        if let Some(r) = d.get_mut("followUpRequest").filter(|r| r.is_object() && r.get("id") == request.get("id")) {
             obj(r).insert("wokenUp".into(), json!({ "at": now(), "ok": ok }));
         }
     });
@@ -318,7 +319,24 @@ pub fn handle_follow_up_request(input: &Value) -> Res {
         }
         d["followUpRequest"].clone()
     });
-    let id = p.get("id").cloned().unwrap_or(Value::Null);
-    std::thread::spawn(move || wake_follow_up_for(id));
+    let request = p.clone();
+    std::thread::spawn(move || wake_follow_up_for(request));
     send(200, &p)
+}
+
+#[cfg(test)]
+mod follow_up_notice_tests {
+    use super::*;
+
+    #[test]
+    fn two_requests_are_different_notices_and_the_same_one_sent_twice_is_a_repeat() {
+        let _g = crate::testkit::fresh();
+        let beta = follow_up_notice(&json!({ "id": "2026-12-27T12:49:20.000Z", "environment": "beta" }));
+        let production = follow_up_notice(&json!({ "id": "2026-12-27T12:50:40.000Z", "environment": "production" }));
+        assert!(beta.contains("pide ahora un resumen de seguimiento de beta") && production.contains("seguimiento de producción"));
+        let line = |text: &str| crate::core::json::stringify(&json!({ "type": "user", "timestamp": now(), "message": { "content": text } }));
+        let count = |list: &[String]| crate::features::watchdog::repeated_notices(list, 0).len();
+        assert_eq!(count(&[line(&beta), line(&production)]), 0);
+        assert_eq!(count(&[line(&beta), line(&beta)]), 1);
+    }
 }
