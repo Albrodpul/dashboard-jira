@@ -530,21 +530,7 @@
 .yolo .room { border-color: rgba(230, 150, 20, .55); box-shadow: 0 0 0 1px rgba(255, 190, 40, .15), 0 0 14px rgba(255, 170, 30, .12); }
 @keyframes speed-pulse { from { opacity: .55; } to { opacity: 1; } }
 
-.yolo-banner { background: linear-gradient(100deg, #fff4d6, #ffe2b0 55%, #ffd08a) !important; border-color: #e9a23b !important; }
-.yolo-banner strong { color: #9a4a00; letter-spacing: .02em; text-transform: uppercase; }
-.yolo-banner .power { display: flex; flex-direction: column; align-items: flex-end; margin-left: auto; padding: 0 10px; line-height: 1.1; }
-.yolo-banner .power small { font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: #9a4a00; }
-.note.yolo-banner { flex-wrap: wrap; }
-.note.yolo-banner .power { align-items: flex-start; margin: 4px 0 0; padding: 0; }
-.yolo-banner .power b { font: 800 20px/1.1 var(--mono); color: #c2410c; text-shadow: 0 0 6px rgba(255, 190, 40, .8); animation: power-flash 1s ease-in-out infinite alternate; }
-@keyframes power-flash { from { text-shadow: 0 0 3px rgba(255, 190, 40, .5); } to { text-shadow: 0 0 10px rgba(255, 170, 20, 1); } }
-:root[data-theme="dark"] .yolo-banner { background: linear-gradient(100deg, #3a2410, #4a2a0c 55%, #5a300a) !important; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .yolo-banner { background: linear-gradient(100deg, #3a2410, #4a2a0c 55%, #5a300a) !important; } }
-:root[data-theme="dark"] .yolo-banner strong, :root[data-theme="dark"] .yolo-banner .power small { color: #ffc46b; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .yolo-banner strong, :root:not([data-theme="light"]) .yolo-banner .power small { color: #ffc46b; } }
-@media (prefers-reduced-motion: reduce) { .nutria .o-aura g { animation: none; } .nutria .o-aura .f1 { opacity: 1; } .yolo .nutria .ki::before, .yolo .nutria .ki::after, .yolo .office-plan::before, .note.yolo-banner { flex-wrap: wrap; }
-.note.yolo-banner .power { align-items: flex-start; margin: 4px 0 0; padding: 0; }
-.yolo-banner .power b { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .nutria .o-aura g { animation: none; } .nutria .o-aura .f1 { opacity: 1; } .yolo .nutria .ki::before, .yolo .nutria .ki::after, .yolo .office-plan::before { animation: none; } }
 
 /* Sala de trabajo: una oficina */
 .r-work .room-floor { padding: 0; background: none; display: flex; flex-direction: column; }

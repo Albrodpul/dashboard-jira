@@ -155,8 +155,6 @@ export function watchdogBanners() {
 }
 
 
-const ALERT_MOOD = (el) => (el.classList.contains("overtime-banner") ? (el.classList.contains("on") ? "working" : "free") : "alert");
-
 export function homeAlerts(items) {
   const cs = state.contextSync;
   const rows = [];
@@ -167,7 +165,7 @@ export function homeAlerts(items) {
   if (homeLayout() === "columns") return h("div", { class: "alerts" }, rows);
   rows.forEach((el, i) => {
     el.classList.add("note", `tilt-${i % 3}`);
-    el.prepend(nutria(ALERT_MOOD(el), "note-who"));
+    el.prepend(nutria("alert", "note-who"));
   });
   return room("cork", "Tablón de avisos", plural(rows.length, "aviso", "avisos"), [h("div", { class: "cork-board" }, rows)], { decor: [pin()] });
 }

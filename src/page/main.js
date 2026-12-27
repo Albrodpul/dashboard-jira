@@ -9,7 +9,8 @@ import { renderTalk } from "./views/talk.js";
 import { keyboardHidden } from "./components/terminal.js";
 import { renderContext } from "./views/context.js";
 import { renderFollowUp } from "./views/follow-up.js";
-import { renderReport, updateStamp, mountHeader, quotaBlock, tokenBanner, overtimeBanner, yoloBanner } from "./components/report.js";
+import { renderReport, updateStamp, mountHeader, quotaBlock, tokenBanner } from "./components/report.js";
+import { modeStrip, YOLO_ICON } from "./components/modes.js";
 import { renderHome, homeAlerts, stuckBanners, watchdogBanners, alarmBanners } from "./views/home.js";
 import { renderDaily } from "./views/daily.js";
 import { batteryBadge, stayAwakeButton, vacationButton, toggleVacation, setStayAwake, awakeUntil, wakeLabel, COFFEE, PALM } from "./components/battery.js";
@@ -436,7 +437,9 @@ function paint() {
   const root = document.getElementById("groups");
   root.textContent = "";
   if (["home", "today"].includes(state.tab)) {
-    const alerts = homeAlerts([...alarmBanners(), ...stuckBanners(), ...watchdogBanners(), overtimeBanner(), yoloBanner(), tokenBanner(() => switchView("claude", true))]);
+    const modes = modeStrip();
+    if (modes) root.appendChild(modes);
+    const alerts = homeAlerts([...alarmBanners(), ...stuckBanners(), ...watchdogBanners(), tokenBanner(() => switchView("claude", true))]);
     if (alerts) root.appendChild(alerts);
   }
   if (section === "tasks") {
@@ -605,7 +608,6 @@ function setReportHidden(hidden) {
   render();
 }
 const ACTIVITY_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>';
-const YOLO_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>';
 function iconButton(cls, icon, label, attrs) {
   const b = h("button", { class: cls, type: "button", ...attrs }, [h("span", { class: "top-btn-icon" }), h("span", { class: "top-btn-text", text: label })]);
   b.firstChild.innerHTML = icon;

@@ -194,36 +194,6 @@ function tokenWarning() {
   return h("span", { class: `token-warn${days <= 7 ? " high" : ""}`, title: t("Las sesiones del tablero usan un token de larga duración que caduca el {date}. Renuévalo con el botón de Ajustes → Cuenta de Claude.", { date: state.claudeTokenExpires }), text });
 }
 
-export function overtimeBanner() {
-  const ot = state.config && state.config.overtime;
-  if (!ot && state.workHours !== false) return null;
-  const btn = h("button", { type: "button", class: `btn${ot ? "" : " primary"}`, text: ot ? t("Terminar y dormir todo") : t("Activarlo todo") });
-  btn.onclick = () => {
-    if (ot && !window.confirm(t("¿Terminar? Se paran los servidores de desarrollo, se duermen las sesiones sin trabajo pendiente y el Mac vuelve a poder dormirse."))) return;
-    btn.disabled = true;
-    post("/api/overtime", { on: !ot }, ot ? t("Fuera de horario terminado: todo vuelve a dormirse.") : t("Arrancando todo: el reporte, el seguimiento y los servidores, en un par de minutos.")).then(() => (btn.disabled = false));
-  };
-  const head = ot ? t("Fuera de horario activado desde las {time}", { time: when(ot.since) }) : t("Fuera de horario: el tablero está en reposo");
-  const text = ot ? t("El Mac no se duerme, las sesiones no se duermen solas y el reporte sigue revisando Jira. Termínalo cuando acabes; si se te olvida, se apaga solo al empezar la jornada.") : t("Si necesitas trabajar ahora, actívalo todo: arranca el reporte, el seguimiento y los servidores, y nada se duerme hasta que lo termines.");
-  return h("div", { class: `token-banner overtime-banner${ot ? " on" : ""}`, role: "status" }, [h("div", {}, [h("strong", { text: head }), h("span", { text })]), btn]);
-}
-
-export function yoloBanner() {
-  const y = state.config && state.config.yolo;
-  if (!y) return null;
-  const btn = h("button", { type: "button", class: "btn", text: t("Apagar") });
-  btn.onclick = () => {
-    btn.disabled = true;
-    if (state.config.vacation && !window.confirm(t("El modo vacaciones mantiene YOLO encendido. ¿Apagar los dos?"))) return (btn.disabled = false);
-    post("/api/config", state.config.vacation ? { yolo: false, vacation: false } : { yolo: false }, state.config.vacation ? t("Modo vacaciones y modo YOLO apagados: las tareas nuevas esperan a que pulses Hacer.") : t("Modo YOLO apagado: las tareas nuevas esperan a que pulses Hacer."));
-  };
-  const from = Date.parse(state.config.yoloAt || "") || 0;
-  const sent = (state.tasks || []).filter((x) => x.approvedVia === "yolo" && (Date.parse(x.decidedAt || "") || 0) >= from).length;
-  const power = h("span", { class: "power", title: t("Tareas enviadas solas desde que lo encendiste: {n}", { n: sent }) }, [h("small", { text: t("Nivel de poder") }), h("b", { text: ((sent + 1) * 1000).toLocaleString(LOCALE) })]);
-  const since = state.config.vacation ? t("Modo vacaciones activo") : state.config.yoloAt ? t("Modo YOLO activo desde las {time}", { time: when(state.config.yoloAt) }) : t("Modo YOLO activo");
-  return h("div", { class: "token-banner overtime-banner on yolo-banner", role: "status" }, [h("div", {}, [h("strong", { text: since }), h("span", { text: [t("Las tareas pendientes van solas a su sesión (si no tienen, el tablero crea una con el nombre del epic) y los posibles errores del seguimiento, a la sesión de errores."), state.config.vacation ? t("Cada noche a las 03:00 se despliega lo que tenga cambios y las tareas hechas pasan a revisión.") : ""].join(" ").trim() })]), power, btn]);
-}
-
 export function tokenBanner(goTo) {
   if (!state.claudeTokenExpires) return null;
   const days = Math.ceil((new Date(state.claudeTokenExpires + "T00:00:00") - Date.now()) / 86400000);

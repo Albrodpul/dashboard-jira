@@ -144,11 +144,29 @@ h1 { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
 .token-banner > .banner-actions { flex-direction: row; flex: 0 0 auto; gap: 8px; }
 .token-banner strong { color: var(--back); font-weight: 600; }
 .token-banner span { color: var(--ink-2); font-size: 13.5px; }
-.overtime-banner { background: var(--surface-2); }
-.overtime-banner strong { color: var(--ink); }
-.overtime-banner.on { background: var(--accent-soft); }
-.overtime-banner.on strong { color: var(--accent); }
-.overtime-banner + .token-banner { margin-top: 10px; }
+.modes { display: flex; flex-direction: column; gap: 8px; }
+.mode-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.mode-pill { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.mode-pill:hover, .mode-pill.open { border-color: var(--accent); }
+.mode-pill.open { background: var(--accent-soft); }
+.mode-pill svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.mode-pill strong { color: var(--ink); font-weight: 600; }
+.mode-pill span { color: var(--ink-2); }
+.mode-arrow { width: 6px; height: 6px; margin: -3px 2px 0 1px; border: solid var(--ink-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.mode-pill.open .mode-arrow { margin-top: 3px; transform: rotate(225deg); }
+.mode-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.mode-panel p { flex: 1 1 320px; margin: 0; max-width: 72ch; color: var(--ink-2); font-size: 13.5px; }
+.mode-actions { display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
+.mode-actions .power { display: flex; flex-direction: column; line-height: 1.15; }
+.mode-actions .power small { color: var(--ink-3); font-size: 11px; }
+.mode-actions .power b { color: var(--accent); font: 700 17px/1.15 var(--mono); }
+@media (max-width: 760px) {
+  .mode-row { gap: 6px; }
+  .mode-pill { min-height: 38px; padding: 0 10px; gap: 6px; }
+  .mode-pill span { display: none; }
+  .mode-actions { flex: 1 1 100%; justify-content: space-between; }
+  .mode-actions > .btn:only-child { margin-left: auto; }
+}
 .token-banner.high { background: var(--danger-soft); }
 .token-banner.high strong { color: var(--danger); }
 

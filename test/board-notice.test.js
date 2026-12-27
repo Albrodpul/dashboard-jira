@@ -17,9 +17,11 @@ test("the board session gets its startup notice once, however many paths fire", 
 test("a reopened board session is not told again the same day, but taking command later is", async () => {
   const sent = [];
   const wake = async (s, n) => (sent.push(s), true);
-  mutate((d) => (d.boardNoticeAt = new Date(Date.now() - 20 * 60000).toISOString()));
-  assert.equal(await noticeBoard("Tablero", true, wake), null);
-  assert.equal(await noticeBoard("Tablero", false, wake), true);
+  const at = new Date(Date.now() - 20 * 60000);
+  const sameDay = at.toDateString() === new Date().toDateString();
+  mutate((d) => (d.boardNoticeAt = at.toISOString()));
+  assert.equal(await noticeBoard("Tablero", true, wake), sameDay ? null : true);
+  if (sameDay) assert.equal(await noticeBoard("Tablero", false, wake), true);
   assert.equal(sent.length, 1);
 });
 
