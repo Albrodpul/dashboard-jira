@@ -408,13 +408,7 @@ fn host_action(input: &Value) -> Res {
     let action = opt_str(input, "action").unwrap_or("");
     let name_value = input.get("name");
     let name = name_value.and_then(Value::as_str).unwrap_or("");
-    let start = || {
-        let r = host::host_request("POST", "/start", Some(&start_body(&conversation, name_value)))?;
-        match opt_str(&r, "error") {
-            Some(e) => Err(e.to_string()),
-            None => Ok(r),
-        }
-    };
+    let start = || host::start(&start_body(&conversation, name_value));
     let stop = || host::host_request("POST", "/stop", Some(&json!({ "conversation": conversation })));
     let go = || -> Result<Value, String> {
         host::ensure_host();

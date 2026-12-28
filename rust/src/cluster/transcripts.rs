@@ -282,6 +282,22 @@ fn pull_transcripts(only_newer_than: Option<i64>, skip: &HashSet<String>) -> (Ve
     (changed, failed)
 }
 
+pub fn bring_back(conversation: &str) -> bool {
+    let peer = cluster_field("peer").unwrap_or_default();
+    if peer.is_empty() || !CONVERSATION.is_match(conversation) || peer_get("/api/cluster/transcripts", Some(6000)).is_none() {
+        return false;
+    }
+    let url = format!("{peer}/api/cluster/transcript/{conversation}?from=0");
+    let body = match crate::jira::client::http("GET", &url, &[], None, Some(120_000)) {
+        Ok(r) if r.ok() && !r.body.is_empty() => r.body,
+        _ => return false,
+    };
+    let root = crate::core::projects::project_of_conversation(conversation).and_then(|p| p.root).map(|r| r.to_string_lossy().to_string()).unwrap_or_else(main_root);
+    let file = PROJECTS.join(crate::agents::index::main().transcript_folder(&root)).join(format!("{conversation}.jsonl"));
+    write_transcripts(&[Changed { conversation: conversation.to_string(), name: None, size: body.len() as u64, append: false, body, file: file.clone() }]);
+    file.exists()
+}
+
 fn write_transcripts(changed: &[Changed]) {
     for c in changed {
         if let Some(dir) = c.file.parent() {

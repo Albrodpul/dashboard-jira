@@ -228,6 +228,7 @@ export default {
   "Resultado": "Result",
   "Aún no hay mensajes que mostrar.": "No messages to show yet.",
   "Solo se muestra lo más reciente; lo anterior está en la terminal.": "Only the most recent part is shown; the rest is in the terminal.",
+  "La conversación anterior de «{name}» ya no existe: empieza de cero.": "The previous conversation of “{name}” no longer exists: it starts over.",
   "No se pudo leer la conversación; se reintenta sola.": "Couldn't read the conversation; it will retry on its own.",
   "Pensamiento": "Thinking",
   "No hay detalle guardado de este subagente.": "There's no saved detail for this subagent.",

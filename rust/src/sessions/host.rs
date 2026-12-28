@@ -496,6 +496,43 @@ fn agent_of_entry(entry: &Value, conversation: &str) -> (&'static dyn crate::age
 
 const MISSING_CONVERSATION: &str = "su conversación ya no está en este ordenador";
 
+fn start_over(entry: &mut Value, input: &Value) -> bool {
+    if !truthy(input.get("fresh")) || !conversation_missing(entry) {
+        return false;
+    }
+    if let Some(o) = entry.as_object_mut() {
+        o.insert("fresh".into(), Value::Bool(true));
+    }
+    !conversation_missing(entry)
+}
+
+pub fn start(body: &Value) -> Result<Value, String> {
+    start_with(body, &|b| host_request("POST", "/start", Some(b)), &crate::cluster::transcripts::bring_back)
+}
+
+fn start_with(body: &Value, request: &dyn Fn(&Value) -> Result<Value, String>, bring_back: &dyn Fn(&str) -> bool) -> Result<Value, String> {
+    let missing = |r: &Value| r.get("error").and_then(Value::as_str) == Some(MISSING_CONVERSATION);
+    let failed = |r: Value| match r.get("error").and_then(Value::as_str) {
+        Some(e) => Err(e.to_string()),
+        None => Ok(r),
+    };
+    let first = request(body)?;
+    if !missing(&first) {
+        return failed(first);
+    }
+    let conversation = text(body.get("conversation"));
+    if !crate::agents::index::is_antigravity(&conversation) && bring_back(&conversation) {
+        crate::cluster::role::log(&format!("{conversation}: su conversación faltaba aquí y se ha traído del otro ordenador"));
+        return failed(request(body)?);
+    }
+    let mut again = body.clone();
+    again["fresh"] = Value::Bool(true);
+    let mut r = failed(request(&again)?)?;
+    crate::cluster::role::log(&format!("{conversation}: su conversación ya no existe, empieza de cero"));
+    r["startedOver"] = Value::Bool(true);
+    Ok(r)
+}
+
 fn conversation_missing(entry: &Value) -> bool {
     let conversation = text(entry.get("conversation"));
     if agent_of_entry(entry, &conversation).0.id() == crate::agents::antigravity::ID {
@@ -900,6 +937,11 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
             };
             if truthy(e.get("waitingForVsCode")) {
                 return (200, json!({ "waiting": true }));
+            }
+            if start_over(&mut e, input) {
+                edit_entry(&text(e.get("conversation")), |o| {
+                    o.insert("fresh".into(), Value::Bool(true));
+                });
             }
             if conversation_missing(&e) {
                 return (409, json!({ "error": MISSING_CONVERSATION }));
@@ -1762,6 +1804,34 @@ mod tests {
         s.total = s.buffer.len();
         check_prompt(&mut s);
         assert_eq!(s.late_mark, 0);
+    }
+
+    #[test]
+    fn a_session_whose_conversation_is_gone_is_brought_back_or_started_over() {
+        let _g = crate::testkit::fresh();
+        let id = "11111111-2222-4333-8444-000000000702";
+        let body = json!({ "conversation": id, "name": "Vieja" });
+        let calls = std::cell::RefCell::new(Vec::<bool>::new());
+        let back = std::cell::Cell::new(false);
+        let request = |b: &Value| {
+            let fresh = truthy(b.get("fresh"));
+            calls.borrow_mut().push(fresh);
+            Ok(if fresh || back.get() { json!({ "ok": true }) } else { json!({ "error": MISSING_CONVERSATION }) })
+        };
+        assert_eq!(start_with(&body, &request, &|_| false), Ok(json!({ "ok": true, "startedOver": true })));
+        assert_eq!(*calls.borrow(), vec![false, true]);
+        calls.borrow_mut().clear();
+        let found = |_: &str| {
+            back.set(true);
+            true
+        };
+        assert_eq!(start_with(&body, &request, &found), Ok(json!({ "ok": true })));
+        assert_eq!(*calls.borrow(), vec![false, false]);
+        assert_eq!(start_with(&body, &|_| Ok(json!({ "error": "otra cosa" })), &|_| panic!("no se busca")), Err("otra cosa".to_string()));
+        let mut entry = body.clone();
+        assert!(!start_over(&mut entry, &json!({})));
+        assert!(start_over(&mut entry, &json!({ "fresh": true })));
+        assert_eq!(entry["fresh"], true);
     }
 
     #[test]

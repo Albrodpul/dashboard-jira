@@ -53,8 +53,8 @@ function profileText(role) {
 function hostAction(action, conversation, name, b, okText) {
   if (b) b.disabled = true;
   return requestOrFail("/api/host/action", { action, conversation, name })
-    .then(() => {
-      toast(okText);
+    .then((r) => {
+      toast(r.startedOver ? t("La conversación anterior de «{name}» ya no existe: empieza de cero.", { name }) : okText);
       return refresh(true);
     })
     .catch((e) => {

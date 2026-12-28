@@ -833,7 +833,7 @@ pub fn open_in_vs_code(conversation: Option<&str>) {
     if let Some(body) = conversation.and_then(host_start) {
         std::thread::spawn(move || {
             crate::sessions::host::ensure_host();
-            let _ = crate::sessions::host::host_request("POST", "/start", Some(&body));
+            let _ = crate::sessions::host::start(&body);
         });
         return;
     }

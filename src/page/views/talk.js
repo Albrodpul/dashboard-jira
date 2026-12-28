@@ -284,8 +284,8 @@ function sleepingTalk(root, conversation, name, title) {
         onClick: (b) => {
           b.disabled = true;
           requestOrFail("/api/host/action", { action: "open", conversation, name })
-            .then(() => {
-              toast(t("Abriendo «{name}»…", { name }));
+            .then((r) => {
+              toast(r.startedOver ? t("La conversación anterior de «{name}» ya no existe: empieza de cero.", { name }) : t("Abriendo «{name}»…", { name }));
               return refresh(true);
             })
             .catch((e) => {
