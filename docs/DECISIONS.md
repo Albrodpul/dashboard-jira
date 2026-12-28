@@ -419,3 +419,7 @@ The notice for "ask for a summary now" was the same text for every request, so a
 ## The watchdog tells the owner when Jira stops being reviewed (2026-12-24)
 
 If no review (with or without news) has been recorded for 15 minutes of the workday, and the watch is not paused, the watchdog raises an alert: Telegram for the owner and a notice for the board session. It needs two consecutive checks (2 minutes apart), so waking the computer up does not trigger it. Until now a reporter session that would not open only left lines in `mailman.log`, and half an hour went by with nobody told.
+
+## Conversations older than 30 days disappeared (2026-12-28)
+
+Claude Code deletes transcripts not used for 30 days (`cleanupPeriodDays`, 30 when unset). Area sessions sleep for weeks, so their conversations were gone when opened: `claude --resume` answered "No conversation found", the host restarted it in a loop and the page only said "Opening…". The setting must be raised in `~/.claude/settings.json` on every machine that hosts sessions. The host now checks that the conversation exists before starting it, returns the reason to the page and does not retry. It does not start an empty conversation instead: a copy may still be on the other computer.

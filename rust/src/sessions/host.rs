@@ -494,6 +494,16 @@ fn agent_of_entry(entry: &Value, conversation: &str) -> (&'static dyn crate::age
     (agent, model)
 }
 
+const MISSING_CONVERSATION: &str = "su conversación ya no está en este ordenador";
+
+fn conversation_missing(entry: &Value) -> bool {
+    let conversation = text(entry.get("conversation"));
+    if agent_of_entry(entry, &conversation).0.id() == crate::agents::antigravity::ID {
+        return !crate::agents::antigravity::conversation_exists(&conversation);
+    }
+    !truthy(entry.get("fresh")) && crate::sessions::registry::transcript_of(&conversation).is_none()
+}
+
 fn spawn(entry: &Value, notify: bool) -> bool {
     let conversation = text(entry.get("conversation"));
     let name = text(entry.get("name"));
@@ -511,8 +521,8 @@ fn spawn(entry: &Value, notify: bool) -> bool {
         log(&format!("no arranco {name}: no encuentro agy (Antigravity CLI) en este ordenador"));
         return false;
     }
-    if gemini && !crate::agents::antigravity::conversation_exists(&conversation) {
-        log(&format!("no arranco {name}: su conversación de Antigravity no está en este ordenador"));
+    if conversation_missing(entry) {
+        log(&format!("no arranco {name}: su conversación no está en este ordenador"));
         return false;
     }
     if notify {
@@ -877,6 +887,9 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
                     }
                     let mut e = json!({ "conversation": input["conversation"], "name": input["name"], "cwd": if truthy(input.get("cwd")) { input["cwd"].clone() } else { Value::Null }, "fresh": truthy(input.get("fresh")), "at": crate::core::time::now() });
                     with_agent(&mut e, input);
+                    if conversation_missing(&e) {
+                        return (409, json!({ "error": MISSING_CONVERSATION }));
+                    }
                     edit_config(|list| {
                         if !list.iter().any(|x| same_conversation(x, input)) {
                             list.push(e.clone());
@@ -887,6 +900,9 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
             };
             if truthy(e.get("waitingForVsCode")) {
                 return (200, json!({ "waiting": true }));
+            }
+            if conversation_missing(&e) {
+                return (409, json!({ "error": MISSING_CONVERSATION }));
             }
             if truthy(e.get("onDemand")) {
                 edit_entry(&text(e.get("conversation")), |o| {
@@ -1753,6 +1769,10 @@ mod tests {
         let _g = crate::testkit::fresh();
         assert_eq!(handle_request("GET", "/nope", &json!({})), (404, json!({ "error": "no existe" })));
         assert_eq!(handle_request("POST", "/start", &json!({})), (400, json!({ "error": "faltan conversation y name" })));
+        let gone = json!({ "conversation": "11111111-2222-4333-8444-000000000701", "name": "Vieja" });
+        assert_eq!(handle_request("POST", "/start", &gone), (409, json!({ "error": MISSING_CONVERSATION })));
+        assert!(read_config().is_empty());
+        assert!(!conversation_missing(&json!({ "conversation": "11111111-2222-4333-8444-000000000701", "fresh": true })));
         assert_eq!(handle_request("POST", "/input", &json!({ "conversation": "zz" })), (409, json!({ "error": "la sesión no está en marcha" })));
         assert_eq!(handle_request("POST", "/stop", &json!({ "conversation": "zz" })), (200, json!({ "stopped": false })));
         mark_waiting("c9", "Espera");
