@@ -967,6 +967,7 @@ fn handle_request(method: &str, url: &str, input: &Value) -> (u16, Value) {
             let mut all = sessions();
             match all.get_mut(&text(input.get("conversation"))).filter(|s| s.pty.is_some()) {
                 None => (409, json!({ "error": "la sesión no está en marcha" })),
+                Some(s) if truthy(input.get("prompt")) && !still_asks(s, &text(input.get("question")), &text(input.get("prompt"))) => (409, json!({ "error": "la pregunta ya no está en pantalla" })),
                 Some(s) => {
                     let data = if truthy(input.get("data")) { text(input.get("data")) } else { String::new() };
                     type_into(s, &data);
@@ -1166,12 +1167,30 @@ fn kill_orphan_watchers() -> usize {
     killed
 }
 
+static BOARD_POSTS: LazyLock<Mutex<mpsc::Sender<(String, Value)>>> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::channel::<(String, Value)>();
+    std::thread::spawn(move || {
+        for (url, body) in rx {
+            deliver_post(&url, &body, 30, Duration::from_secs(2));
+        }
+    });
+    Mutex::new(tx)
+});
+
+/// The board may be restarting: a notice is retried, and the next ones wait so that they arrive in order.
+fn deliver_post(url: &str, body: &Value, tries: usize, gap: Duration) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(5000))).http_status_as_error(false).build().into();
+    (0..tries).any(|i| {
+        if i > 0 {
+            std::thread::sleep(gap);
+        }
+        agent.post(url).header("origin", crate::core::data::BASE_URL.as_str()).header("content-type", "application/json").send(json::stringify(body)).is_ok()
+    })
+}
+
 fn post_board(route: &str, body: Value) {
     let url = format!("{}{route}", *crate::core::data::BASE_URL);
-    std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(5000))).http_status_as_error(false).build().into();
-        let _ = agent.post(&url).header("origin", crate::core::data::BASE_URL.as_str()).header("content-type", "application/json").send(json::stringify(&body));
-    });
+    let _ = BOARD_POSTS.lock().unwrap_or_else(|e| e.into_inner()).send((url, body));
 }
 
 pub fn late_dialog(s: &mut Session) -> bool {
@@ -1253,6 +1272,19 @@ pub fn prompt_on_screen(lines: &[String]) -> Option<NativePrompt> {
     }
     let text = SPACES.replace_all(&RULE_RUNS.replace_all(&rows[start..=footer].join(" "), " "), " ").trim().to_string();
     Some(NativePrompt { question: SPACES.replace_all(last.as_str(), " ").to_string(), text })
+}
+
+fn before_question(prompt: &str, question: &str) -> String {
+    let end = prompt.rfind(question).unwrap_or(prompt.len());
+    last_chars(&prompt[..end], 150)
+}
+
+fn still_asks(s: &Session, question: &str, prompt: &str) -> bool {
+    let now = match &s.term {
+        Some(t) => prompt_on_screen(&screen_lines(t)),
+        None => prompt_in(&s.buffer),
+    };
+    now.is_some_and(|n| n.question == question && before_question(&n.text, question) == before_question(prompt, question))
 }
 
 pub fn agy_activity(lines: &[String]) -> Option<&'static str> {
@@ -1523,6 +1555,22 @@ mod tests {
         assert!(!late_dialog(&mut s));
         feed(&mut s, tip);
         assert!(late_dialog(&mut s));
+    }
+
+    #[test]
+    fn a_notice_sent_while_the_board_restarts_arrives_when_it_is_back() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let back = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let (mut c, _) = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap().accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = std::io::Read::read(&mut c, &mut buf).unwrap();
+            let _ = c.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}");
+            String::from_utf8_lossy(&buf[..n]).to_string()
+        });
+        assert!(deliver_post(&format!("http://127.0.0.1:{port}/api/host/prompt"), &json!({}), 40, Duration::from_millis(50)));
+        assert!(back.join().unwrap().starts_with("POST /api/host/prompt"));
+        assert!(!deliver_post(&format!("http://127.0.0.1:{port}/x"), &json!({}), 2, Duration::from_millis(10)));
     }
 
     #[test]

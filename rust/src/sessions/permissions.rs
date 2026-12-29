@@ -899,6 +899,11 @@ fn age_ms(p: &Value) -> f64 {
     p.get("at").and_then(|a| a.as_str()).and_then(crate::core::time::parse).map(|t| (crate::core::time::now_ms() - t) as f64).unwrap_or(f64::NAN)
 }
 
+/// The board may be about to answer this one by itself.
+pub fn still_checking(p: &Value) -> bool {
+    truthy(p.get("native")) && age_ms(p) < 5000.0 && crate::sessions::removals::asks_about_a_removal(p.get("detail").and_then(Value::as_str).unwrap_or(""))
+}
+
 fn is_pending(p: &Value) -> bool {
     p.get("status").and_then(|s| s.as_str()) == Some("pending")
 }
@@ -1418,6 +1423,15 @@ mod tests {
         assert_eq!(poll(&id), json!({ "status": "denied", "reason": "no" }));
         assert!(!decide(&id, "allow", None));
         assert_eq!(poll("perm-missing"), json!({ "status": "missing" }));
+    }
+
+    #[test]
+    fn a_question_about_a_removal_is_held_back_for_a_moment() {
+        let ask = |at: String, detail: &str| json!({ "native": true, "at": at, "detail": detail });
+        let removal = "Dangerous rm operation on possibly-empty variable path: $S/a in `rm $S/a` (rewrite it";
+        assert!(still_checking(&ask(now(), removal)));
+        assert!(!still_checking(&ask("2026-01-01T10:00:00.000Z".into(), removal)));
+        assert!(!still_checking(&ask(now(), "Do you want to make this edit?")));
     }
 
     #[test]

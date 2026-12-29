@@ -428,3 +428,13 @@ Claude Code deletes transcripts not used for 30 days (`cleanupPeriodDays`, 30 wh
 
 - Runs behind `timeout`, `nice`, `xargs` or inside a loop skipped the turn, because only variables and `php` were accepted before `artisan test`. They now take it. A command that launches several runs at once (`&` inside a loop, `xargs -P`) is refused with the reason: the turn counts one run per command, so the rest would go uncounted.
 - "Waiting for a test slot" was only removed by another run, or after an hour, so a session that had moved on still looked blocked. Now any later tool call of that session removes it. A refusal to a subagent does not mark the session: the hook event carries `agent_id` only for subagents.
+
+## Claude Code's own questions about removals (2026-12-29)
+
+- Claude Code asks "Dangerous rm operation on possibly-empty variable path" and "can't be sure it read this command" even after the permission hook allows the command, mostly when a session cleans its temporary files. By the owner's order the board answers yes to those two questions, and only when `removals.rs` can prove that everything the command deletes is in the scratch folder of that conversation or in `pruebas/<KEY>/`. Everything else keeps asking.
+- The second question does not show the command, so the hook reports every command to the board before it runs. The ones without a result in the transcripts (main and subagents) are the ones the question can be about, and all of them have to pass.
+- The checker reads a small part of the shell and gives up on the rest (functions, `eval`, `xargs`, `mv`, unknown variables, globs in the middle of a path, links that lead outside). A variable only counts if it surely has that value: `cd x && S=/tmp/a; rm -rf $S/*` is not approved, because `S` is empty when the `cd` fails.
+- A command that deletes nothing but still triggers the question (zsh `${(f)x}`) also keeps asking: the order only covers verified removals.
+- The scratch folder is tied to the conversation by Claude Code's own naming (sha256 of the id). If that changes, nothing matches and it asks again.
+- The answer is typed only if that same question is still on the screen.
+- The host retries its notices to the board for a minute, in order. Before, a question asked while the board was restarting was lost and the session stayed stopped with nobody told.

@@ -162,7 +162,7 @@ pub fn run(_args: &[String]) -> i32 {
         return code;
     }
     let e = &hook.event;
-    let body = obj(vec![("session_id", e.get("session_id").cloned()), ("tool_name", e.get("tool_name").cloned()), ("tool_input", e.get("tool_input").cloned()), ("cwd", e.get("cwd").cloned()), ("agent_id", e.get("agent_id").cloned())]);
+    let body = obj(vec![("session_id", e.get("session_id").cloned()), ("tool_name", e.get("tool_name").cloned()), ("tool_input", e.get("tool_input").cloned()), ("cwd", e.get("cwd").cloned()), ("agent_id", e.get("agent_id").cloned()), ("tool_use_id", e.get("tool_use_id").cloned())]);
     let r = match call("POST", "/api/permission/check", Some(&body)) {
         Ok(r) => r,
         Err(_) => return hook.without_board(),

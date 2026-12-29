@@ -465,6 +465,7 @@ fn clear_test_wait(input: &Value) {
 
 fn permission_check(input: &Value) -> Res {
     clear_test_wait(input);
+    crate::sessions::removals::remember(input);
     send(200, &permissions::check(input))
 }
 
@@ -487,6 +488,24 @@ fn push_later(kind: &'static str, text: String) {
     });
 }
 
+fn approve_own_removal(id: &str, conversation: &str, input: &Value, prompt: &str) -> bool {
+    let sure = (0..3).any(|i| {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
+        crate::sessions::removals::only_own_files(conversation, prompt)
+    });
+    if !sure {
+        return false;
+    }
+    let body = json!({ "conversation": conversation, "data": "1", "question": text_or_empty(input.get("question")), "prompt": prompt });
+    if !host::host_request("POST", "/input", Some(&body)).is_ok_and(|r| is_true(&r, "ok")) {
+        return false;
+    }
+    permissions::decide(id, "allow", Some("Aprobado solo: solo borra ficheros temporales o de pruebas de la sesión"));
+    true
+}
+
 fn host_prompt(input: &Value) -> Res {
     let input = or_empty(input);
     let conversation = js_string(input.get("conversation"));
@@ -499,7 +518,17 @@ fn host_prompt(input: &Value) -> Res {
             });
             return ok();
         }
-        push_later("permission", format!("{} pide permiso: {}", session_name(&input), clip(&text_or_empty(input.get("question")), 80)));
+        let notice = format!("{} pide permiso: {}", session_name(&input), clip(&text_or_empty(input.get("question")), 80));
+        let prompt = text_or_empty(input.get("text"));
+        if crate::sessions::removals::asks_about_a_removal(&prompt) {
+            std::thread::spawn(move || {
+                if !approve_own_removal(&id, &conversation, &input, &prompt) {
+                    push_later("permission", notice);
+                }
+            });
+            return ok();
+        }
+        push_later("permission", notice);
     }
     ok()
 }

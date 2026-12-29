@@ -273,7 +273,7 @@ pub fn tail(buf: &[u8], cut: bool) -> String {
     String::from_utf8_lossy(&buf[from..]).into_owned()
 }
 
-fn read_tail(file: &Path, max: u64) -> Option<(String, bool)> {
+pub fn read_tail(file: &Path, max: u64) -> Option<(String, bool)> {
     let size = std::fs::metadata(file).ok()?.len();
     let start = size.saturating_sub(max);
     let mut f = std::fs::File::open(file).ok()?;

@@ -486,6 +486,9 @@ fn current_items() -> Vec<Item> {
     let mut items = Vec::new();
     let pending = crate::sessions::permissions::for_page(&load());
     for p in list(&pending["pending"]) {
+        if crate::sessions::permissions::still_checking(&p) {
+            continue;
+        }
         let conversation = text_of(&p, "conversation");
         let (_, target) = target_for(&conversation);
         let who = Some(text_of(&p, "areaName")).filter(|n| !n.is_empty()).unwrap_or_else(|| "Una sesión".into());
