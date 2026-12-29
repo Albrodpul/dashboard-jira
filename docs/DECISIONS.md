@@ -438,3 +438,4 @@ Claude Code deletes transcripts not used for 30 days (`cleanupPeriodDays`, 30 wh
 - The scratch folder is tied to the conversation by Claude Code's own naming (sha256 of the id). If that changes, nothing matches and it asks again.
 - The answer is typed only if that same question is still on the screen.
 - The host retries its notices to the board for a minute, in order. Before, a question asked while the board was restarting was lost and the session stayed stopped with nobody told.
+- The permission hook waits up to 10 seconds for a board that refuses connections (a restart takes two or three). Before, it gave up at once and Claude Code asked the owner about tools the board would have allowed.

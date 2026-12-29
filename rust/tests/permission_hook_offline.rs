@@ -6,7 +6,7 @@ fn hook(tool_name: &str, tool_input: Value) -> Option<Value> {
     let sb = tower::testkit::sandbox();
     let mut child = Command::new(env!("CARGO_BIN_EXE_tower"))
         .arg("hook")
-        .env("TOWER_PORT", "1")
+        .env("TOWER_PORT", "1").env("TOWER_HOOK_WAIT_MS", "0")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -48,9 +48,24 @@ fn with_the_board_down_unprotected_actions_still_step_aside() {
 #[test]
 fn input_that_is_not_json_steps_aside_silently() {
     tower::testkit::sandbox();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tower")).arg("hook").env("TOWER_PORT", "1").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tower")).arg("hook").env("TOWER_PORT", "1").env("TOWER_HOOK_WAIT_MS", "0").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(b"not json").unwrap();
     let r = child.wait_with_output().unwrap();
     assert_eq!(r.status.code(), Some(0));
     assert!(r.stdout.is_empty());
+}
+
+#[test]
+fn the_hook_waits_for_a_board_that_is_restarting() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tower")).arg("hook").env("TOWER_PORT", port.to_string()).env("TOWER_HOOK_WAIT_MS", "8000").env_remove("TOWER_WORKSPACE").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), br#"{"session_id":"s","tool_name":"mcp__x__y","tool_input":{}}"#).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    let (mut c, _) = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap().accept().unwrap();
+    let mut buf = [0u8; 2048];
+    let _ = std::io::Read::read(&mut c, &mut buf).unwrap();
+    std::io::Write::write_all(&mut c, b"HTTP/1.1 200 OK\r\ncontent-length: 20\r\n\r\n{\"decision\":\"allow\"}").unwrap();
+    drop(c);
+    let out = child.wait_with_output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\"permissionDecision\":\"allow\""));
 }

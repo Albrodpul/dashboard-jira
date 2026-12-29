@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 const POLL_MS: u64 = 2000;
+const BOARD_BACK_MS: i64 = 10000;
 static PORT: LazyLock<f64> = LazyLock::new(|| {
     let raw = ["TOWER_PORT", "TABLERO_PORT"].iter().filter_map(|n| std::env::var(n).ok()).find(|v| !v.is_empty()).unwrap_or_default();
     let n = raw.trim().parse::<f64>().unwrap_or(if raw.trim().is_empty() { 0.0 } else { f64::NAN });
@@ -39,6 +40,18 @@ fn call(method: &str, url: &str, body: Option<&Value>) -> Result<Value, String> 
     }
     let body = response.body_mut().read_to_string().map_err(|e| e.to_string())?;
     serde_json::from_str(if body.is_empty() { "{}" } else { &body }).map_err(|e| e.to_string())
+}
+
+/// A restart leaves the board out for a couple of seconds, and giving up there makes Claude Code ask the person.
+fn ask_board(body: &Value) -> Result<Value, String> {
+    let wait = std::env::var("TOWER_HOOK_WAIT_MS").ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(BOARD_BACK_MS);
+    let until = crate::core::time::now_ms() + wait;
+    loop {
+        match call("POST", "/api/permission/check", Some(body)) {
+            Err(e) if e.to_lowercase().contains("refused") && crate::core::time::now_ms() < until => std::thread::sleep(Duration::from_millis(250)),
+            r => return r,
+        }
+    }
 }
 
 fn trace(event: &Value, result: &str) {
@@ -163,7 +176,7 @@ pub fn run(_args: &[String]) -> i32 {
     }
     let e = &hook.event;
     let body = obj(vec![("session_id", e.get("session_id").cloned()), ("tool_name", e.get("tool_name").cloned()), ("tool_input", e.get("tool_input").cloned()), ("cwd", e.get("cwd").cloned()), ("agent_id", e.get("agent_id").cloned()), ("tool_use_id", e.get("tool_use_id").cloned())]);
-    let r = match call("POST", "/api/permission/check", Some(&body)) {
+    let r = match ask_board(&body) {
         Ok(r) => r,
         Err(_) => return hook.without_board(),
     };
