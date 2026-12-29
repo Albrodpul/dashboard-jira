@@ -423,3 +423,8 @@ If no review (with or without news) has been recorded for 15 minutes of the work
 ## Conversations older than 30 days disappeared (2026-12-28)
 
 Claude Code deletes transcripts not used for 30 days (`cleanupPeriodDays`, 30 when unset). Area sessions sleep for weeks, so their conversations were gone when opened: `claude --resume` answered "No conversation found", the host restarted it in a loop and the page only said "Opening…". The setting must be raised in `~/.claude/settings.json` on every machine that hosts sessions. The host now checks that the conversation exists before starting it and does not loop. When it is missing, the server looks for a copy on the other computer and brings it; if there is none (or that computer is off), the session starts over with the same id and name, because a closed session that cannot open would keep its tasks undelivered. The page says so.
+
+## Test turn: what counts as a run, and when a session stops waiting (2026-12-29)
+
+- Runs behind `timeout`, `nice`, `xargs` or inside a loop skipped the turn, because only variables and `php` were accepted before `artisan test`. They now take it. A command that launches several runs at once (`&` inside a loop, `xargs -P`) is refused with the reason: the turn counts one run per command, so the rest would go uncounted.
+- "Waiting for a test slot" was only removed by another run, or after an hour, so a session that had moved on still looked blocked. Now any later tool call of that session removes it. A refusal to a subagent does not mark the session: the hook event carries `agent_id` only for subagents.

@@ -75,7 +75,7 @@ impl Hook {
 
     fn tell_test_wait(&self, waiting: bool) {
         let session = text(self.event.get("session_id"));
-        if session.is_empty() {
+        if session.is_empty() || truthy(self.event.get("agent_id")) {
             return;
         }
         let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_millis(1500))).http_status_as_error(false).build().into();
@@ -106,6 +106,9 @@ impl Hook {
         let plan = std::panic::catch_unwind(|| crate::sessions::test_turn::decide(&command, &options)).ok()?;
         if plan.kind == "wait" {
             self.tell_test_wait(true);
+            return Some(self.decide("deny", plan.reason.as_deref().unwrap_or("")));
+        }
+        if plan.kind == "several" {
             return Some(self.decide("deny", plan.reason.as_deref().unwrap_or("")));
         }
         if plan.kind == "go" {
@@ -159,7 +162,7 @@ pub fn run(_args: &[String]) -> i32 {
         return code;
     }
     let e = &hook.event;
-    let body = obj(vec![("session_id", e.get("session_id").cloned()), ("tool_name", e.get("tool_name").cloned()), ("tool_input", e.get("tool_input").cloned()), ("cwd", e.get("cwd").cloned())]);
+    let body = obj(vec![("session_id", e.get("session_id").cloned()), ("tool_name", e.get("tool_name").cloned()), ("tool_input", e.get("tool_input").cloned()), ("cwd", e.get("cwd").cloned()), ("agent_id", e.get("agent_id").cloned())]);
     let r = match call("POST", "/api/permission/check", Some(&body)) {
         Ok(r) => r,
         Err(_) => return hook.without_board(),

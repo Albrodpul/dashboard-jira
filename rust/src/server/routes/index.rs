@@ -453,7 +453,18 @@ fn host_action(input: &Value) -> Res {
     }
 }
 
+fn clear_test_wait(input: &Value) {
+    let conversation = opt_str(input, "session_id").unwrap_or("");
+    if is_true(input, "agent_id") || conversation.is_empty() {
+        return;
+    }
+    if crate::core::data::load().get("testWaits").and_then(|w| w.get(conversation)).is_some() {
+        test_wait(&json!({ "conversation": conversation, "waiting": false }));
+    }
+}
+
 fn permission_check(input: &Value) -> Res {
+    clear_test_wait(input);
     send(200, &permissions::check(input))
 }
 
@@ -748,5 +759,24 @@ mod tests {
     fn mac_power_refuses_hours_that_are_not_hh_mm() {
         assert_eq!(mac_power(&json!({ "wake": "25:00" })).body_text(), r#"{"error":"hora no válida (HH:MM)"}"#);
         assert_eq!(mac_power(&json!({ "sleep": "7:5" })).code, 400);
+    }
+}
+
+#[cfg(test)]
+mod test_wait_tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_goes_away_when_the_session_moves_on_but_not_when_a_subagent_does() {
+        let _g = crate::testkit::fresh();
+        let id = "11111111-2222-4333-8444-000000000801";
+        let marked = || crate::core::data::load().get("testWaits").and_then(|w| w.get(id)).is_some();
+        test_wait(&json!({ "conversation": id, "waiting": true }));
+        assert!(marked());
+        clear_test_wait(&json!({ "session_id": id, "agent_id": "a1", "tool_name": "Read" }));
+        clear_test_wait(&json!({ "session_id": "11111111-2222-4333-8444-000000000802", "tool_name": "Read" }));
+        assert!(marked());
+        clear_test_wait(&json!({ "session_id": id, "tool_name": "Read" }));
+        assert!(!marked());
     }
 }

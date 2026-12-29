@@ -15,8 +15,17 @@ const MIN_FREE_PCT: f64 = 20.0;
 const BROWSER_FREE_PCT: f64 = 12.0;
 
 static RUN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|&&|\|\||[;|(\n])\s*(?:[A-Za-z0-9_]+=\S*\s+)*(?:(?:\S*/)?php[0-9.]*\s+)?(?:\S*/)?(?:artisan\s+test|vendor/bin/(?:phpunit|paratest))(?:\s|$|[;&|)])").unwrap()
+    let start = r"(?:^|[;|&({\n`]|\b(?:do|then|else|if|elif|while|until)\s)\s*";
+    let word = r"(?:do|then|else|if|elif|while|until|time|exec|nohup|command|env|!|\{)\s+";
+    let wrapper = r"(?:\S*/)?(?:g?timeout|nice|caffeinate|stdbuf|xargs)(?:\s+(?:-\S+|[0-9.]+[smhd]?|[A-Z]+[0-9]*|\{\}))*\s+";
+    let variable = r"[A-Za-z0-9_]+=\S*\s+";
+    let run = r"(?:(?:\S*/)?php[0-9.]*\s+)?(?:\S*/)?(?:artisan\s+test|vendor/bin/(?:phpunit|paratest))(?:\s|$|[;&|)`])";
+    Regex::new(&format!("{start}(?:{word}|{wrapper}|{variable})*{run}")).unwrap()
 });
+static LOOP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[;|&({\n])\s*(?:for|while|until)\s").unwrap());
+static LOOP_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bdone\b").unwrap());
+static BACKGROUND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[^&>|])&(?:[^&>0-9]|$)").unwrap());
+static XARGS_PARALLEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bxargs\s[^;&|\n]*(?:-P\s*|--max-procs[=\s])(?:0|[2-9]|1[0-9])").unwrap());
 static TEST_PROC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bartisan\s+test\b|vendor/bin/(?:phpunit|paratest)\b|paratest/bin/|phpunit-wrapper").unwrap());
 static PHP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\S*/)?php(?:[0-9.]+)?(?:\s|$)").unwrap());
 static HEREDOC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^<<-?\s*(?:'([A-Za-z0-9_]+)'|"([A-Za-z0-9_]+)"|([A-Za-z0-9_]+))"#).unwrap());
@@ -185,6 +194,34 @@ pub fn is_back_test(command: &str) -> bool {
     RUN.is_match(&mask(command))
 }
 
+fn runs_in(visible: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(m) = RUN.find_at(visible, from) {
+        out.push((m.start(), m.end()));
+        from = visible[..m.end()].char_indices().next_back().map(|(b, _)| b).filter(|b| *b > m.start()).unwrap_or(m.end());
+    }
+    out
+}
+
+pub fn launches_several(command: &str) -> bool {
+    let visible = mask(command);
+    let runs = runs_in(&visible);
+    let (Some(first), Some(last)) = (runs.first(), runs.last()) else { return false };
+    if XARGS_PARALLEL.is_match(&visible) {
+        return true;
+    }
+    let before_end = |end: usize| end.saturating_sub(1);
+    if runs.len() > 1 && BACKGROUND.is_match(&visible[before_end(first.1)..last.0 + 1]) {
+        return true;
+    }
+    runs.iter().any(|(start, end)| {
+        let open = LOOP.find_iter(&visible[..*start + 1]).count() > LOOP_END.find_iter(&visible[..*start]).count();
+        let stop = LOOP_END.find_at(&visible, *end).map(|m| m.start()).unwrap_or(visible.len());
+        open && BACKGROUND.is_match(&visible[before_end(*end)..stop])
+    })
+}
+
 fn processes() -> Vec<Process> {
     let Ok(out) = crate::core::platform::cmd("/bin/ps").args(["-axo", "pid=,ppid=,command="]).output() else { return Vec::new() };
     if !out.status.success() {
@@ -298,6 +335,9 @@ pub fn decide(command: &str, options: &DecideOptions) -> Plan {
     if !is_back_test(command) {
         return Plan::of("none");
     }
+    if launches_several(command) {
+        return Plan { kind: "several", reason: Some("No lanzo este comando: arranca varias pasadas de tests del back a la vez y el turno solo puede contar una (context/TESTS-CI.md). Lánzalas seguidas, sin «&», o júntalas en una sola con --parallel.".into()), command: None };
+    }
     let file = options.file.clone().unwrap_or_else(claims_file);
     let now_ms = options.now_ms.unwrap_or_else(crate::core::time::now_ms);
     let mut claims = recent_claims(&file, now_ms);
@@ -341,6 +381,51 @@ mod tests {
         assert!(!is_back_test("php artisan tinker"));
         assert!(is_back_test("XDEBUG_MODE=off php artisan test tests/Unit"));
         assert!(!is_back_test(r#"echo '{"command":"cd super-app && php artisan test --parallel"}' | node hook.js"#));
+    }
+
+    #[test]
+    fn a_run_behind_a_wrapper_or_inside_a_loop_takes_a_turn_too() {
+        for c in [
+            "timeout 90 php artisan test tests/Unit",
+            "timeout -k 5 -s KILL 90s php artisan test tests/Unit",
+            "for f in a b; do php artisan test $f; done",
+            "for f in a b; do\n  timeout 90 php artisan test $f\ndone",
+            "for f in a b; do (timeout 110 php artisan test $f) & done; wait",
+            "if true; then XDEBUG_MODE=off nice -n 10 php artisan test; fi",
+            "sleep 1 & php artisan test",
+            "time php vendor/bin/phpunit tests/Unit/A.php",
+            "ls tests | xargs -n1 php artisan test",
+            "out=$(php artisan test tests/Unit)",
+        ] {
+            assert!(is_back_test(c), "{c}");
+        }
+        for c in ["timeout 90 php artisan migrate", "for f in a; do grep -n 'php artisan test' $f; done", "echo php artisan test", "git log --grep artisan test"] {
+            assert!(!is_back_test(c), "{c}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_launches_several_runs_at_once_is_refused_and_one_after_another_is_not() {
+        for c in [
+            "for f in a b; do (timeout 110 php artisan test $f) & done; wait",
+            "for f in a b; do php artisan test $f > $f.log 2>&1 & done; wait",
+            "php artisan test a & php artisan test b & wait",
+            "ls tests | xargs -P 4 -n1 php artisan test",
+        ] {
+            assert!(launches_several(c), "{c}");
+            assert_eq!(decide(c, &DecideOptions { list: Some(&[]), file: None, now_ms: Some(1000), load: Some(None) }).kind, "several");
+        }
+        for c in [
+            "for f in a b; do php artisan test $f 2>&1 | tail -5; done",
+            "for f in a b; do php artisan test $f; done &",
+            "for f in a b; do echo $f & done; php artisan test",
+            "php artisan test a && php artisan test b",
+            "php artisan test --parallel > out.log 2>&1 &",
+            "php artisan test a &> out.log; php artisan test b",
+            "sleep 1 & php artisan test",
+        ] {
+            assert!(!launches_several(c), "{c}");
+        }
     }
 
     #[test]
