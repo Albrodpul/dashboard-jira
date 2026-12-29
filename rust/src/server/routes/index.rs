@@ -502,7 +502,7 @@ fn approve_own_removal(id: &str, conversation: &str, input: &Value, prompt: &str
     if !host::host_request("POST", "/input", Some(&body)).is_ok_and(|r| is_true(&r, "ok")) {
         return false;
     }
-    permissions::decide(id, "allow", Some("Aprobado solo: solo borra ficheros temporales o de pruebas de la sesión"));
+    permissions::decide(id, "allow", Some("Aprobado solo: no borra nada fuera de los ficheros temporales o de pruebas de la sesión"));
     true
 }
 

@@ -26,12 +26,17 @@ static ARITHMETIC: LazyLock<Regex> = LazyLock::new(|| re(r"^[\w\s+\-*/%$]*$"));
 static VALUE: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}_./@%+,-]+$"));
 static PLAIN_PATH: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}_./@%+=:, -]*$"));
 static GLOB_PATH: LazyLock<Regex> = LazyLock::new(|| re(r"^[\p{L}\p{N}_./@%+=:,*?\[\]{}-]*$"));
+static ZSH_FLAGS: LazyLock<Regex> = LazyLock::new(|| re(r"^\([fuokvULC@]+\)\w+$"));
+static SED_SCRIPT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:[\d,$]+[pd];?)+$|^s/[^/]*/[^/]*/[gpI\d]*$|^s\|[^|]*\|[^|]*\|[gpI\d]*$|^s#[^#]*#[^#]*#[gpI\d]*$"));
+static AWK_RISK: LazyLock<Regex> = LazyLock::new(|| re(r"system|getline|[>|]|^-"));
 static RM_FLAGS: LazyLock<Regex> = LazyLock::new(|| re(r"^-[fRrvdiI]+$"));
 
 const REFUSED: &str = "eval source . alias unalias trap setopt unsetopt shopt emulate function case select coproc hash enable zmodload autoload repeat foreach";
 const WRAPPERS: &str = "xargs env sudo doas command exec nohup time timeout gtimeout nice builtin noglob nocorrect find parallel caffeinate stdbuf";
 const SHELLS: &str = "sh bash zsh dash ksh fish";
 const NAMING: &str = "export declare typeset local readonly read unset let getopts mapfile readarray printf vared integer float";
+const READERS: &str = "grep egrep fgrep cat head tail wc cut tr diff cmp comm echo printf test [ [[ ] true false sleep date basename dirname realpath readlink stat du df which jq nl ls pwd seq ps lsof uptime id uname read : for shasum md5 cd";
+const GIT_READERS: &str = "log show status diff grep ls-files ls-tree blame rev-parse cat-file";
 const GIT_REFUSED: &str = "clean rm reset checkout restore stash switch";
 
 fn has(list: &str, w: &str) -> bool {
@@ -70,7 +75,9 @@ struct Cmd {
 pub enum Verdict {
     /// Something could be deleted elsewhere, or the command could not be read with certainty.
     Unknown,
-    /// Read in full, and it deletes nothing.
+    /// No removal in sight, but it runs programs whose effects are not known here.
+    Runs,
+    /// It only runs programs known to read, so it deletes nothing.
     Nothing,
     /// Everything it deletes is inside the allowed folders.
     Inside,
@@ -152,7 +159,7 @@ impl Parser {
                 if let Some(m) = BRACED_NAME.captures(&body) {
                     word.push(Part::Var(m[1].to_string()));
                 } else {
-                    if body.contains(['=', '`', '\'', '"', '{', '\\']) || body.contains("$(") {
+                    if body.contains(['=', '`', '\'', '"', '{', '\\', '~']) || body.contains("$(") || (body.starts_with('(') && !ZSH_FLAGS.is_match(&body)) {
                         return None;
                     }
                     word.push(Part::Unknown);
@@ -444,6 +451,27 @@ struct Reader<'a> {
     next_cwd: Option<(usize, Option<PathBuf>)>,
     removals: usize,
     moves: bool,
+    only_reads: bool,
+}
+
+/// Whether a program, with these arguments, can only read. Unknown values come as text with a NUL.
+fn reads(name: &str, args: &[String]) -> bool {
+    let base = name.strip_prefix("/usr/bin/").or_else(|| name.strip_prefix("/bin/")).unwrap_or(name);
+    let known = args.iter().all(|a| !a.contains('\u{0}'));
+    let options = |allowed: &[&str]| args.iter().filter(|a| a.starts_with('-')).all(|a| allowed.contains(&a.as_str()));
+    match base {
+        "sort" => known && !args.iter().any(|a| a.starts_with("-o") || a.starts_with("--") || (a.starts_with('-') && a.contains('o'))),
+        "uniq" => known && args.iter().all(|a| a.starts_with('-')),
+        "rg" => !args.iter().any(|a| a.starts_with("--pre") || a.starts_with("--hostname-bin")),
+        "find" => known && !args.iter().any(|a| ["-exec", "-ok", "-delete", "-fprint", "-fls"].iter().any(|x| a.starts_with(x))),
+        "sed" => options(&["-n", "-E", "-r"]) && args.iter().find(|a| !a.starts_with('-')).is_some_and(|s| SED_SCRIPT.is_match(s)),
+        "awk" => args.first().is_some_and(|a| !a.contains('\u{0}') && !AWK_RISK.is_match(a)),
+        "git" => {
+            let rest = if args.first().is_some_and(|a| a == "-C") { args.get(2..).unwrap_or(&[]) } else { args };
+            rest.first().is_some_and(|s| has(GIT_READERS, s)) && !rest.iter().any(|a| a.starts_with("--output") || a.starts_with("--ext-diff") || a.starts_with("--textconv") || a.starts_with("--open") || a.starts_with("-O"))
+        }
+        _ => has(READERS, base),
+    }
 }
 
 fn assignment(w: &Word) -> Option<(String, Word)> {
@@ -561,6 +589,9 @@ impl Reader<'_> {
         if c.extra.iter().any(|w| REMOVES.is_match(&word_text(w))) {
             return None;
         }
+        if !c.extra.iter().all(|w| self.text(w, c.list).is_some_and(|t| t == "/dev/null" || t == "-" || t.chars().all(|x| x.is_ascii_digit())) || self.removable(w, c.list)) {
+            self.only_reads = false;
+        }
         let mut words = c.words.as_slice();
         let mut set: Vec<(String, Word)> = Vec::new();
         while let Some(a) = words.first().and_then(assignment) {
@@ -572,6 +603,9 @@ impl Reader<'_> {
         }
         let Some(first) = words.first() else {
             for (name, value) in set {
+                if name == "PATH" || name == "path" || name == "fpath" || name.starts_with("GIT_") || name.contains("PAGER") {
+                    self.only_reads = false;
+                }
                 let settled = matches!(c.before, Op::End | Op::Background);
                 let value = value.iter().all(|p| !matches!(p, Part::Text(t, false) if t.contains(['*', '?', '[', '{', '~']))).then(|| self.text(&value, c.list)).flatten().filter(|v| VALUE.is_match(v));
                 match value {
@@ -613,6 +647,9 @@ impl Reader<'_> {
         let loose: Vec<String> = args.iter().zip(&texts).map(|(w, t)| t.clone().unwrap_or_else(|| word_text(w))).collect();
         if REMOVES.is_match(&base) || loose.iter().any(|t| REMOVES.is_match(t)) {
             return None;
+        }
+        if !set.is_empty() || !reads(&name, &loose) {
+            self.only_reads = false;
         }
         if has(WRAPPERS, &base) && texts.iter().any(Option::is_none) {
             return None;
@@ -682,14 +719,15 @@ pub fn verify(command: &str, cwd: Option<&str>, roots: &Roots) -> Verdict {
             poisoned.extend(rest.iter().skip(1).map(|a| a.split(['=', '+', '?']).next().unwrap_or("").to_string()));
         }
     }
-    let mut r = Reader { roots, vars: HashMap::new(), poisoned, cwd: cwd.map(PathBuf::from).filter(|c| c.is_absolute()), next_cwd: None, removals: 0, moves: false };
+    let mut r = Reader { roots, vars: HashMap::new(), poisoned, cwd: cwd.map(PathBuf::from).filter(|c| c.is_absolute()), next_cwd: None, removals: 0, moves: false, only_reads: true };
     for c in &p.out {
         if r.run(c, p.background.contains(&c.list), p.or_lists.contains(&c.list)).is_none() {
             return Verdict::Unknown;
         }
     }
     match (r.removals, r.moves) {
-        (0, _) => Verdict::Nothing,
+        (0, _) if r.only_reads => Verdict::Nothing,
+        (0, _) => Verdict::Runs,
         (_, true) => Verdict::Unknown,
         _ => Verdict::Inside,
     }
@@ -808,7 +846,8 @@ fn all_inside(prompt: &str, waiting: &[Launched], roots: &Roots) -> bool {
     let quoted = QUOTED_COMMAND.captures(&text).map(|m| m[1].split('…').next().unwrap_or("").to_string()).filter(|q| q.len() >= 8);
     let asked: Vec<&Launched> = waiting.iter().filter(|l| quoted.as_ref().is_none_or(|q| squeeze(&l.command).contains(q.as_str()))).collect();
     let verdicts: Vec<Verdict> = asked.iter().map(|l| if l.tool == "Bash" { verify(&l.command, l.cwd.as_deref(), roots) } else { Verdict::Unknown }).collect();
-    verdicts.contains(&Verdict::Inside) && !verdicts.contains(&Verdict::Unknown)
+    let nothing = UNSURE_PROMPT.is_match(&text) && !verdicts.is_empty() && verdicts.iter().all(|v| *v == Verdict::Nothing);
+    nothing || (verdicts.contains(&Verdict::Inside) && !verdicts.contains(&Verdict::Unknown))
 }
 
 /// True only when every command the question can be about deletes nothing outside the session's own folders.
@@ -953,8 +992,49 @@ mod tests {
         ] {
             assert_eq!(p.of(c), Verdict::Unknown, "{c}");
         }
-        for c in ["ls -la", "F=$(grep -rl x app | head -3); for f in ${(f)F}; do grep -n y $f; done", "echo $((1 + 2)) > out.txt"] {
+    }
+
+    #[test]
+    fn a_command_that_only_reads_is_told_from_one_that_runs_other_things() {
+        let p = place("reads");
+        for c in [
+            "ls -la",
+            "F=$(grep -rl x app | head -3); for f in ${(f)F}; do grep -n y $f; done",
+            "cd @R/src; git status --short | head -80; cat a.ts b.ts; F=$(grep -rlE 'x' components); echo \"$F\"; for f in ${(f)F}; do echo \"=== $f\"; grep -nE \"a|@remove\" \"$f\"; done",
+            "cat a; f=$(git grep -l \"m\" -- g | head -3); for x in ${(f)f}; do echo \"== $x\"; grep -n -B12 \"m\" $x | head -40; done; git log --oneline -3 -- c",
+            "grep x a | head; for f in ${(f)F}; do grep -nE 'trim' $f; done; sed -n 55,110p a.php 2>/dev/null",
+            "lsof -nP | awk '{print $1,$9}' | sort -u | uniq -c > @S/out.txt",
+            "if [ -f a ]; then find . -name '*.vue'; fi",
+        ] {
             assert_eq!(p.of(c), Verdict::Nothing, "{c}");
+        }
+        for c in [
+            "bash scripts/x.sh",
+            "python3 a.py",
+            "npm run clean",
+            "./tool",
+            "php artisan tinker --execute='x'",
+            "echo x > a.txt",
+            "PATH=/x; ls",
+            "X=1 ls",
+            "sed -i '' 's/a/b/' f",
+            "sed -n 'w out' f",
+            "sort -o f f",
+            "uniq a b",
+            "awk 'BEGIN{system(\"x\")}'",
+            "find . -fprint x",
+            "git branch -D x",
+            "git -c alias.x=y log",
+            "git diff --output=a",
+            "rg --pre ./x y",
+            "ls | xargs ./x",
+            "/opt/ls",
+            "mysql -e 'drop table x'",
+        ] {
+            assert_eq!(p.of(c), Verdict::Runs, "{c}");
+        }
+        for c in ["echo ${(e)F}", "echo ${~F}", "for f in ${(f)F}; do rm $f; done"] {
+            assert_eq!(p.of(c), Verdict::Unknown, "{c}");
         }
     }
 
@@ -981,7 +1061,11 @@ mod tests {
         let reading = launched("ls");
         assert!(all_inside(UNSURE, &[good.clone(), reading.clone()], &p.roots));
         assert!(!all_inside(UNSURE, &[good.clone(), bad.clone()], &p.roots));
-        assert!(!all_inside(UNSURE, &[reading], &p.roots));
+        assert!(all_inside(UNSURE, &[reading.clone()], &p.roots));
+        assert!(!all_inside(UNSURE, &[reading.clone(), launched("bash x.sh")], &p.roots));
+        assert!(!all_inside(UNSURE, &[reading.clone(), bad.clone()], &p.roots));
+        assert!(all_inside(UNSURE, &[good.clone(), launched("bash x.sh")], &p.roots));
+        assert!(!all_inside("Dangerous rm operation on possibly-empty variable path: x", &[reading], &p.roots));
         assert!(!all_inside(UNSURE, &[], &p.roots));
         let named = "Dangerous rm operation on possibly-empty variable path: $S/*.png in `rm -f\n $S/*.p…` (rewrite it as x)";
         assert!(all_inside(named, &[good.clone(), bad], &p.roots));
