@@ -24,6 +24,14 @@ pub struct Rules {
     pub agent: String,
     pub min_places: usize,
     pub chat: Option<Chat>,
+    pub deep: Option<Deep>,
+    pub at_once: usize,
+}
+
+/// Areas whose tasks always get the full recheck; anywhere else it is short unless the reviewer sent the task back.
+pub struct Deep {
+    pub areas: Vec<String>,
+    pub short_places: usize,
 }
 
 fn text(v: Option<&Value>) -> String {
@@ -51,6 +59,8 @@ fn rules_from(c: &Value) -> Rules {
             runs: number(x.get("runs"), 3),
             languages: strings(x.get("languages")),
         }),
+        deep: c.get("deepAreas").filter(|x| x.is_array()).map(|x| Deep { areas: strings(Some(x)), short_places: number(c.get("shortPlaces"), 1) as usize }),
+        at_once: number(c.get("atOnce"), 0) as usize,
     }
 }
 
@@ -68,6 +78,51 @@ pub fn rules_for(t: &Value) -> Option<Rules> {
 
 fn is_chat(r: &Rules, key: &str) -> bool {
     r.chat.as_ref().is_some_and(|c| c.prefixes.iter().any(|p| key.split('-').next() == Some(p.as_str())))
+}
+
+pub fn is_deep(r: &Rules, t: &Value) -> bool {
+    let Some(deep) = &r.deep else { return true };
+    let kind = text(t.get("kind"));
+    is_chat(r, &text(t.get("key"))) || kind == "returned" || kind == "comment" || returns(t) > 0 || deep.areas.contains(&text(t.get("area")))
+}
+
+/// How thorough each task of a delivery has to be, for the message that carries it.
+pub fn depth_line(tasks: &[Value]) -> String {
+    let ruled: Vec<(String, bool)> = tasks.iter().filter_map(|t| rules_for(t).filter(|r| r.deep.is_some()).map(|r| (text(t.get("key")), is_deep(&r, t)))).collect();
+    let keys = |deep: bool| ruled.iter().filter(|(_, d)| *d == deep).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ");
+    [(keys(true), "Repaso a fondo"), (keys(false), "Repaso corto")].iter().filter(|(k, _)| !k.is_empty()).map(|(k, l)| format!("{l}: {k}.")).collect::<Vec<_>>().join(" ")
+}
+
+const SEAT_MS: i64 = 12 * 3600_000;
+
+/// Marks a session as rechecking. Over the limit it waits its turn, but it still counts as work in progress.
+pub fn take_seat(list: &mut serde_json::Map<String, Value>, id: &str, what: &str, at: &str, limit: usize) -> bool {
+    let now = parse(at).unwrap_or(0);
+    let seated = list.get(id).is_some_and(|w| !truthy(w.get("waiting")));
+    let free = limit == 0 || seated || taken(list, now) < limit;
+    let since = list.get(id).and_then(|w| w.get("at")).cloned().unwrap_or_else(|| Value::from(at));
+    let mut entry = json!({ "what": what, "at": since });
+    if !free {
+        entry["waiting"] = Value::from(true);
+    }
+    list.insert(id.to_string(), entry);
+    free
+}
+
+fn taken(list: &serde_json::Map<String, Value>, now: i64) -> usize {
+    list.values().filter(|w| !truthy(w.get("waiting")) && fresh(w.get("at"), now - SEAT_MS)).count()
+}
+
+/// Gives the free places to whoever has waited longest, and says to whom.
+pub fn next_seats(list: &mut serde_json::Map<String, Value>, at: &str, limit: usize) -> Vec<String> {
+    let now = parse(at).unwrap_or(0);
+    let mut out = Vec::new();
+    while limit == 0 || taken(list, now) < limit {
+        let Some(id) = list.iter().filter(|(_, w)| truthy(w.get("waiting"))).min_by_key(|(_, w)| text(w.get("at"))).map(|(id, _)| id.clone()) else { break };
+        list.insert(id.clone(), json!({ "what": list[&id]["what"].clone(), "at": at }));
+        out.push(id);
+    }
+    out
 }
 
 /// When the current round began: whatever was checked before that belongs to an earlier delivery.
@@ -256,13 +311,17 @@ pub fn evaluate(input: &Value, t: &Value, rules: &Rules, base: &Path, ran: &dyn 
         return if no_code.chars().count() >= MIN_TEXT { Ok(json!({ "noCode": cut(&no_code) })) } else { Err(vec!["«noCode»: explica en una frase por qué esta tarea no cambia código".into()]) };
     }
     let mut wrong = Vec::new();
-    let mut out = json!({});
-    match check_places(input, rules.min_places) {
+    let deep = is_deep(rules, t);
+    let mut out = if deep { json!({}) } else { json!({ "short": true }) };
+    match check_places(input, if deep { rules.min_places } else { rules.deep.as_ref().map_or(rules.min_places, |d| d.short_places) }) {
         Ok(places) => out["places"] = Value::from(places),
         Err(e) => wrong.extend(e),
     }
     for (field, what) in [("searched", "cómo buscaste los demás sitios (qué texto o componente, en qué carpetas)"), ("reopened", "qué pasó al volver a abrir lo guardado, o «no aplica: por qué»"), ("after", "qué pasos posteriores probaste, o «no aplica: por qué»")] {
         let value = text(input.get(field));
+        if !deep && field != "searched" && value.is_empty() {
+            continue;
+        }
         if value.chars().count() < MIN_TEXT {
             wrong.push(format!("falta «{field}»: {what}"));
         } else {
@@ -354,6 +413,44 @@ mod tests {
         assert!(evaluate(&places(), &task("WEB-1"), &chat_rules(), base, &|a| a == "reviewer").is_ok());
         let wrong = evaluate(&places(), &task("WEB-1"), &chat_rules(), base, &|_| false).unwrap_err();
         assert!(wrong[0].contains("«reviewer»"), "{wrong:?}");
+    }
+
+    #[test]
+    fn a_short_recheck_asks_for_less_but_never_where_it_matters() {
+        let _g = crate::testkit::fresh();
+        let mut config = json!({ "agent": "reviewer", "minPlaces": 3, "deepAreas": ["payments"], "shortPlaces": 1, "chat": { "prefixes": ["CHAT"] } });
+        let rules = rules_from(&config);
+        let with = |key: &str, more: Value| {
+            let mut t = task(key);
+            for (k, v) in more.as_object().unwrap() {
+                t[k] = v.clone();
+            }
+            t
+        };
+        assert!(!is_deep(&rules, &with("WEB-1", json!({ "area": "tours" }))));
+        for t in [with("WEB-1", json!({ "area": "payments" })), with("CHAT-1", json!({})), with("WEB-1", json!({ "kind": "returned" })), with("WEB-1", json!({ "kind": "comment" })), with("WEB-1", json!({ "returns": 1 }))] {
+            assert!(is_deep(&rules, &t), "{t}");
+        }
+        let input = json!({ "places": [{ "where": "Tour page", "case": "no dates", "how": "browser", "result": "ok" }], "searched": "grep of the text key in components" });
+        assert_eq!(evaluate(&input, &task("WEB-1"), &rules, Path::new("/"), &|_| true).unwrap()["short"], true);
+        assert!(evaluate(&input, &task("WEB-1"), &rules, Path::new("/"), &|_| false).is_err());
+        assert_eq!(evaluate(&input, &with("WEB-1", json!({ "area": "payments" })), &rules, Path::new("/"), &|_| true).unwrap_err().len(), 3);
+        config.as_object_mut().unwrap().remove("deepAreas");
+        assert!(is_deep(&rules_from(&config), &task("WEB-1")));
+    }
+
+    #[test]
+    fn only_a_few_sessions_recheck_at_once_and_the_rest_go_in_order() {
+        let mut list = serde_json::Map::new();
+        let at = |h: u32| format!("2026-12-30T{h:02}:00:00.000Z");
+        assert!(take_seat(&mut list, "a", "x", &at(1), 2) && take_seat(&mut list, "b", "x", &at(2), 2));
+        assert!(!take_seat(&mut list, "c", "x", &at(3), 2) && !take_seat(&mut list, "d", "x", &at(4), 2));
+        assert!(take_seat(&mut list, "a", "more", &at(5), 2));
+        assert!(!take_seat(&mut list, "c", "more", &at(5), 2));
+        assert!(next_seats(&mut list, &at(5), 2).is_empty());
+        list.shift_remove("b");
+        assert_eq!(next_seats(&mut list, &at(6), 2), ["c"]);
+        assert_eq!(next_seats(&mut list, &at(14), 2), ["d"]);
     }
 
     #[test]

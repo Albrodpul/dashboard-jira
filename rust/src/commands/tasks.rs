@@ -676,7 +676,7 @@ pub fn working(args: &Args) -> Result<i32, String> {
             println!("Ninguna sesión ha dicho que siga trabajando.");
         }
         for (id, w) in &list {
-            println!("{id} · desde {} · {}", text(w.get("at")), text(w.get("what")));
+            println!("{id} · {} {} · {}", if truthy(w.get("waiting")) { "espera turno desde" } else { "desde" }, text(w.get("at")), text(w.get("what")));
         }
         return Ok(0);
     }
@@ -685,18 +685,31 @@ pub fn working(args: &Args) -> Result<i32, String> {
         return Err(WORKING_USAGE.into());
     }
     let id = crate::commands::caller::who_calls(None).and_then(|w| w.get("area").and_then(|a| a.get("id")).and_then(Value::as_str).map(str::to_string)).ok_or("Solo una sesión de área registrada en el tablero puede decir que sigue trabajando.")?;
-    crate::core::data::mutate(|d| {
+    let limit = crate::features::closing::rules().map_or(0, |r| r.at_once);
+    let at = crate::core::data::now();
+    let (seated, next) = crate::core::data::mutate(|d| {
         let list = d.entry("working").or_insert_with(|| json!({}));
         if !list.is_object() {
             *list = json!({});
         }
         let list = list.as_object_mut().unwrap();
         if sub == "on" {
-            list.insert(id.clone(), json!({ "what": what.trim(), "at": crate::core::data::now() }));
+            (crate::features::closing::take_seat(list, &id, what.trim(), &at, limit), Vec::new())
         } else {
             list.shift_remove(&id);
+            (true, crate::features::closing::next_seats(list, &at, limit))
         }
     });
+    let known = routes();
+    for next_id in next {
+        if let Some(area) = known.get("areas").and_then(|a| a.get(next_id.as_str())) {
+            crate::commands::relay::add(&json!({ "id": next_id, "project": area.get("project").cloned().unwrap_or(Value::Null) }), "Aviso del tablero: te toca repasar. Ya puedes lanzar el revisor, el probador y las baterías; al acabar, «board.js working off».", "notice");
+        }
+    }
+    if !seated {
+        println!("Apuntado, pero en espera: ya hay {limit} sesiones repasando a fondo y el ordenador no da para más. No lances todavía revisor, probador ni baterías; sigue con otra cosa y el tablero te avisa cuando te toque.");
+        return Ok(0);
+    }
     println!("{}", if sub == "on" { "Apuntado: el despliegue de la noche espera a que lo quites con «board.js working off»." } else { "Quitado: por tu parte ya se puede desplegar." });
     Ok(0)
 }

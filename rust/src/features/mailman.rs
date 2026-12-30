@@ -415,7 +415,7 @@ pub fn compose_tasks(d: &Doc, tasks: &[Value], id: &str, attachments: Option<&Va
     lines.push(format!("{me} ha aprobado este envío ({vias_text}): cuenta como su orden de hacerlas{}.", g.reference));
     lines.push(g.review);
     if let Some(r) = tasks.iter().find_map(crate::features::closing::rules_for).filter(|r| !r.guide.is_empty()) {
-        lines.push(format!("«board.js done» no la cierra sin las comprobaciones de {}: léelo antes de empezar.", r.guide));
+        lines.push(format!("«board.js done» no la cierra sin las comprobaciones de {}: léelo antes de empezar. {}", r.guide, crate::features::closing::depth_line(tasks)).trim_end().to_string());
     }
     lines.push(reply_line(&keys));
     lines.join("\n")

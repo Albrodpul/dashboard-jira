@@ -465,3 +465,10 @@ With fifteen sessions rechecking at once, the test turn went to whoever asked at
 ## Deliveries are kept long enough to be checked (2026-12-30)
 
 `board.js delivery` denied a real order from the owner three and a half hours after delivering it: only the last 120 deliveries were kept, and a busy day passes 300. It now keeps 1000. Each relay delivery also stores whether another session wrote it (`peer`), because relays are trimmed on their own; without that mark, an old message between sessions could have read as an order from the owner. When neither is left, the command says so instead of vouching for it.
+
+## A full recheck only where it pays, and few at once (2026-12-31)
+
+The first night with the closing checks, fifteen sessions rechecked at the same time: load 34 on 11 cores, 25 GB of swap, test runs refused for lack of room and a recheck lasting six hours. The owner's order: thorough only in the areas that cost most when they fail and in what the reviewer sends back, short in the rest, and few sessions at once.
+
+- `closing.deepAreas` lists the areas with a full recheck; chat prefixes, returned tasks and tasks the reviewer commented on are always full. Without the key everything stays full. A short one asks for one place (`shortPlaces`), how the similar places were searched, and the reviewer agent; reopening and later steps are optional. The search is kept because fixing only the example in the ticket is what caused most returns.
+- `closing.atOnce` limits how many sessions hold `board.js working on`. The next ones are written down as waiting, still count as work in progress for the night deployment, and the board tells the one that has waited longest when a place is free. A place held for more than 12 hours stops counting, so a closed session does not block the rest.
