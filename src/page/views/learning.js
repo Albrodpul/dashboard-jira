@@ -71,10 +71,11 @@ export function renderLearning(root) {
   const blocks = [
     table(
       t("Semana a semana"),
-      t("Tasa de devolución, tareas que se devuelven otra vez después de corregirse («Repiten»), comentarios de {reviewer} por cada entrega y, cuando la sesión lo apunta, si la causa de la devolución ya estaba escrita en context/.", { reviewer: reviewer() }),
-      [t("Semana"), t("Entregas"), t("Devueltas"), t("Tasa"), t("Repiten"), t("Coment. de {reviewer} por entrega", { reviewer: reviewer() }), t("Causa ya escrita"), t("Causa nueva")],
+      t("Tasa de devolución, tareas que se devuelven otra vez después de corregirse («Repiten»), comentarios de {reviewer} por cada entrega y, cuando la sesión lo apunta, si la causa de la devolución ya estaba escrita en context/. «A la primera» cuenta cada tarea una sola vez, la semana en que se miró por primera vez; la tasa cuenta todas las vueltas.", { reviewer: reviewer() }),
+      [t("Semana"), t("A la primera"), t("Entregas"), t("Devueltas"), t("Tasa"), t("Repiten"), t("Coment. de {reviewer} por entrega", { reviewer: reviewer() }), t("Causa ya escrita"), t("Causa nueva")],
       weeks.map((s) => [
         t("lun {date}", { date: fmtWeek.format(new Date(s.monday + "T12:00:00Z")) }),
+        rateWith({ returns: s.firstOk, deliveries: s.firstOk + s.firstBack }, 1),
         String(s.deliveries),
         String(s.returns),
         rateBar(pct(s.returns, s.deliveries)),
@@ -83,8 +84,9 @@ export function renderLearning(root) {
         s.written ? String(s.written) : "",
         s.new ? String(s.new) : "",
       ]),
-      [1, 2, 3, 4, 5, 6, 7]
+      [1, 2, 3, 4, 5, 6, 7, 8]
     ),
+    firstTry(data.firstTry),
     table(
       t("Por área"),
       t("Cada sesión de área con las tareas de sus epics. Compara las últimas 4 semanas con las 4 anteriores, y con lo que había antes de que el área tuviera contexto (solo si hubo al menos 3 entregas). El contexto empieza en la primera fecha del historial de sus dominios."),
@@ -109,6 +111,18 @@ export function renderLearning(root) {
   for (const b of blocks) if (b) root.appendChild(b);
   const notes = reviewerNotes(data.reviewerNotes || []);
   if (notes) root.appendChild(notes);
+}
+
+function firstTry(d) {
+  if (!d || !d.rows.length) return null;
+  const since = data.closingSince ? ` ${t("Las comprobaciones de cierre se exigen desde el {date}.", { date: data.closingSince.split("-").reverse().join("/") })}` : "";
+  return table(
+    t("Aceptadas a la primera"),
+    `${t("De las tareas que {reviewer} miró por primera vez cada semana, cuántas aceptó sin devolverlas. Arriba, por proyecto de Jira; debajo, por sesión.", { reviewer: reviewer() })}${since}`,
+    [t("Área"), ...d.mondays.map((m) => t("lun {date}", { date: fmtWeek.format(new Date(m + "T12:00:00Z")) }))],
+    d.rows.map((r) => [r.group ? h("b", { text: r.name }) : r.name, ...r.weeks.map((w) => (w.all ? h("span", {}, [h("b", { text: String(w.ok) }), h("span", { class: "meta", text: ` ${t("de {n}", { n: w.all })}` })]) : ""))]),
+    d.mondays.map((_, i) => i + 1)
+  );
 }
 
 function reviewerNotes(list) {

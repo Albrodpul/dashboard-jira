@@ -34,6 +34,7 @@ Why the board is built the way it is. Each entry says what was decided, why, and
 - [Code and repository](#code-and-repository)
 - [Rejected proposals](#rejected-proposals)
 - [Traps](#traps)
+- [Closing checks](#closing-checks)
 
 ## Principles
 
@@ -439,3 +440,11 @@ Claude Code deletes transcripts not used for 30 days (`cleanupPeriodDays`, 30 wh
 - The answer is typed only if that same question is still on the screen.
 - The host retries its notices to the board for a minute, in order. Before, a question asked while the board was restarting was lost and the session stayed stopped with nobody told.
 - The permission hook waits up to 10 seconds for a board that refuses connections (a restart takes two or three). Before, it gave up at once and Claude Code asked the owner about tools the board would have allowed.
+
+## Closing checks
+
+- **`done` is refused until the task shows what was checked (2026-12-30).** Most returns came from fixing the reviewer's example and not the similar cases, and a written rule had not changed that. `board.js check <KEY> <file.json>` validates the checks and keeps a summary on the card; `done` looks for one newer than the current round (last send, return or comment), so the checks of an earlier delivery do not count. It is off unless `closing` is in `board.config.json`, applies only to the main project's tickets, and `partial`, `question` and `comment` are never blocked.
+- **Evidence the board can verify, not a sentence.** The reviewer agent must have been asked about that key in this round: the board looks for the key in the prompts of the subagent transcripts, never in what they read, because the criteria file quotes many keys. Chat tasks need the JSON reports written by the test runner, with enough distinct phrases, languages and repetitions, all green. What stays declared (places, reopening, later steps) is shown on the card so the owner can judge it.
+- **There is always a way out, and it is visible**: `noCode`, `noChat` and `knownFailures` take a reason that the card shows. A failure of the task's own phrases cannot be excused. Sessions of an agent without subagents skip the agent check.
+- **The second return needs a common cause before any code** (`board.js common-cause`). The count of returns lives on the card and starts from the ones read from Jira, because cards are removed after closing.
+- **Accepted first time, by week and area (Learning tab).** Each ticket counts once, in the week of the reviewer's first verdict: accepted (review to closed) or returned, by someone other than the owner. Counting by delivery week was rejected: the latest weeks looked better than they were, with most of their tickets not yet reviewed. `learningRead.version` makes the board read all tickets again when the stored events change shape.

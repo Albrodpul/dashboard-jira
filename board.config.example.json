@@ -1,6 +1,7 @@
 {
   "awsAlarms": {"region": "eu-west-1", "prefixes": ["myapp-"]},
   "sessionModel": "claude-opus-5-5",
+  "closing": {"guide": "docs/closing.md", "agent": "reviewer", "minPlaces": 3},
   "projects": [
     {
       "id": "acme",

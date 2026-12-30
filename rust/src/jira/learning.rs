@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const WEEKS: i64 = 16;
 const DAY: i64 = 86_400_000;
+const EVENTS_VERSION: i64 = 2;
+const FIRST_TRY_WEEKS: usize = 6;
 
 static READING: AtomicBool = AtomicBool::new(false);
 
@@ -43,6 +45,7 @@ fn events_of(key: &str, project: &Project) -> Result<Value, String> {
     histories.sort_by(|a, b| text(a.get("created")).cmp(text(b.get("created"))));
     let mut deliveries: Vec<Value> = Vec::new();
     let mut returns: Vec<Value> = Vec::new();
+    let mut acceptances: Vec<Value> = Vec::new();
     let mut reviewer_comments: Vec<Value> = Vec::new();
     let mut in_review = false;
     for h in &histories {
@@ -60,6 +63,8 @@ fn events_of(key: &str, project: &Project) -> Result<Value, String> {
                 let by_someone_else = !author.map_or(false, |a| a.get("accountId").cloned() == me_id);
                 if in_review && st.review_regex.is_match(from) && st.back_from_review_regex.is_match(to) && by_someone_else {
                     returns.push(h["created"].clone());
+                } else if in_review && st.closed_regex.is_match(to) && by_someone_else {
+                    acceptances.push(h["created"].clone());
                 }
                 in_review = false;
             }
@@ -75,7 +80,7 @@ fn events_of(key: &str, project: &Project) -> Result<Value, String> {
             }
         }
     }
-    Ok(json!({ "deliveries": deliveries, "returns": returns, "reviewerComments": reviewer_comments }))
+    Ok(json!({ "deliveries": deliveries, "returns": returns, "acceptances": acceptances, "reviewerComments": reviewer_comments }))
 }
 
 fn save_note(key: &str, at: &str, body: &str, mine: bool) {
@@ -121,9 +126,10 @@ fn read_others(project: &Project, days: i64) -> Result<usize, String> {
 pub fn read_jira() -> Result<usize, String> {
     table();
     let previous = load().get("learningRead").filter(|v| truthy(Some(v))).cloned();
-    let days = match previous.as_ref().and_then(|p| p.get("at")).and_then(Value::as_str).and_then(crate::core::time::parse) {
+    let outdated = previous.as_ref().is_some_and(|p| p.get("version").and_then(Value::as_i64).unwrap_or(1) < EVENTS_VERSION);
+    let days = match previous.as_ref().filter(|_| !outdated).and_then(|p| p.get("at")).and_then(Value::as_str).and_then(crate::core::time::parse) {
         Some(at) => (((crate::core::time::now_ms() - at) as f64 / DAY as f64).ceil() as i64 + 1).max(2),
-        None if previous.is_some() => 2,
+        None if previous.is_some() && !outdated => 2,
         None => 300,
     };
     let mut issues: Vec<(Value, Project)> = Vec::new();
@@ -173,7 +179,7 @@ pub fn read_jira() -> Result<usize, String> {
     }
     let count = issues.len();
     mutate(|d| {
-        d.insert("learningRead".into(), json!({ "at": crate::core::time::now(), "tickets": count, "failures": failures }));
+        d.insert("learningRead".into(), json!({ "at": crate::core::time::now(), "tickets": count, "failures": failures, "version": EVENTS_VERSION }));
     });
     Ok(count)
 }
@@ -274,11 +280,14 @@ pub fn learning_summary() -> Value {
     let since = crate::core::time::iso(now - WEEKS * 7 * DAY);
     let mut weeks: Map<String, Value> = Map::new();
     let bump = |weeks: &mut Map<String, Value>, monday: String, field: &str| {
-        let w = weeks.entry(monday).or_insert_with(|| json!({ "deliveries": 0, "returns": 0, "repeated": 0, "reviewerComments": 0, "written": 0, "new": 0 }));
+        let w = weeks.entry(monday).or_insert_with(|| json!({ "deliveries": 0, "returns": 0, "repeated": 0, "reviewerComments": 0, "written": 0, "new": 0, "firstOk": 0, "firstBack": 0 }));
         let n = w[field].as_i64().unwrap_or(0) + 1;
         w[field] = json!(n);
     };
     for (_, _, ev) in &rows {
+        if let Some((at, ok)) = first_verdict(ev).filter(|(at, _)| *at >= since) {
+            bump(&mut weeks, monday_of(&at), if ok { "firstOk" } else { "firstBack" });
+        }
         for at in strings(ev.get("deliveries")) {
             if at >= since {
                 bump(&mut weeks, monday_of(&at), "deliveries");
@@ -352,6 +361,7 @@ pub fn learning_summary() -> Value {
         ));
     }
     areas.sort_by(|a, b| b.0.cmp(&a.0));
+    let first_try = first_try_by_area(&rows, &routes);
     let mut week_list: Vec<Value> = weeks
         .into_iter()
         .map(|(monday, x)| {
@@ -369,9 +379,51 @@ pub fn learning_summary() -> Value {
         "reading": READING.load(Ordering::SeqCst),
         "weeks": week_list,
         "areas": areas.into_iter().map(|(_, a)| a).collect::<Vec<_>>(),
+        "firstTry": first_try,
+        "closingSince": crate::core::config::common("closing").and_then(|c| c.get("since")).cloned().unwrap_or(Value::Null),
         "recentCauses": causes.iter().take(12).cloned().collect::<Vec<_>>(),
         "reviewerNotes": reviewer_notes(&rows),
     })
+}
+
+/// What the reviewer said the first time: accepted or returned, and when.
+fn first_verdict(ev: &Value) -> Option<(String, bool)> {
+    let ms = |at: &str| crate::core::time::parse(at).unwrap_or(i64::MAX);
+    let first = |field: &str| strings(ev.get(field)).into_iter().min_by_key(|at| ms(at));
+    match (first("acceptances"), first("returns")) {
+        (Some(ok), Some(back)) => Some(if ms(&ok) < ms(&back) { (ok, true) } else { (back, false) }),
+        (Some(ok), None) => Some((ok, true)),
+        (None, Some(back)) => Some((back, false)),
+        (None, None) => None,
+    }
+}
+
+fn first_try_by_area(rows: &[(String, Option<String>, Value)], routes: &Value) -> Value {
+    let verdicts: Vec<(&str, Option<&str>, String, bool)> = rows.iter().filter_map(|(k, e, ev)| first_verdict(ev).map(|(at, ok)| (k.as_str(), e.as_deref(), monday_of(&at), ok))).collect();
+    let mut mondays: Vec<String> = verdicts.iter().map(|v| v.2.clone()).collect();
+    mondays.sort();
+    mondays.dedup();
+    let mondays: Vec<String> = mondays.into_iter().rev().take(FIRST_TRY_WEEKS).collect();
+    let row = |name: String, group: bool, mine: Vec<&(&str, Option<&str>, String, bool)>| {
+        let weeks: Vec<Value> = mondays.iter().map(|m| {
+            let of_week: Vec<_> = mine.iter().filter(|v| v.2 == *m).collect();
+            json!({ "ok": of_week.iter().filter(|v| v.3).count(), "all": of_week.len() })
+        }).collect();
+        let all: i64 = weeks.iter().map(|w| w["all"].as_i64().unwrap_or(0)).sum();
+        (all, json!({ "name": name, "group": group, "weeks": weeks }))
+    };
+    let mut prefixes: Vec<&str> = verdicts.iter().filter_map(|v| v.0.split('-').next()).collect();
+    prefixes.sort();
+    prefixes.dedup();
+    let mut groups: Vec<(i64, Value)> = prefixes.into_iter().map(|p| row(p.to_string(), true, verdicts.iter().filter(|v| v.0.split('-').next() == Some(p)).collect())).collect();
+    let mut areas: Vec<(i64, Value)> = routes.get("areas").and_then(Value::as_object).into_iter().flatten().map(|(id, a)| {
+        let epics = a.get("epics").and_then(Value::as_object);
+        let name = a.get("title").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(id).to_string();
+        row(name, false, verdicts.iter().filter(|v| v.1.is_some_and(|e| epics.is_some_and(|m| m.contains_key(e)))).collect())
+    }).collect();
+    groups.sort_by(|a, b| b.0.cmp(&a.0));
+    areas.sort_by(|a, b| b.0.cmp(&a.0));
+    json!({ "mondays": mondays, "rows": groups.into_iter().chain(areas).filter(|r| r.0 > 0).map(|r| r.1).collect::<Vec<_>>() })
 }
 
 fn reviewer_notes(rows: &[(String, Option<String>, Value)]) -> Value {
@@ -387,6 +439,13 @@ fn reviewer_notes(rows: &[(String, Option<String>, Value)]) -> Value {
         let cause = causes.iter().find(|c| text(c.get("key")) == key && text(c.get("at")) >= at.as_str()).map(|c| json!({ "cause": c.get("cause"), "note": c.get("note") })).unwrap_or(Value::Null);
         json!({ "key": key, "at": at, "text": body, "mine": mine, "returned": returned, "cause": cause })
     }).collect())
+}
+
+pub fn returns_before(key: &str, before: i64) -> i64 {
+    table();
+    let events: Option<String> = with_db(|db| db.query_row("SELECT events FROM learning_tickets WHERE key = ?", [key], |r| r.get(0)).ok());
+    let events = events.and_then(|e| crate::core::json::parse(&e)).unwrap_or(Value::Null);
+    strings(events.get("returns")).iter().filter_map(|at| crate::core::time::parse(at)).filter(|ms| *ms < before - 1000).count() as i64
 }
 
 pub fn save_cause(key: &str, cause: &str, note: Option<&str>) -> bool {
@@ -427,6 +486,36 @@ mod tests {
         assert!(causes[0].get("note").is_none());
         assert_eq!(causes[1]["area"], "pagos");
         assert_eq!(causes[1]["note"], "nota");
+    }
+
+    #[test]
+    fn the_first_verdict_decides_whether_it_was_right_first_time() {
+        let ev = |ok: Value, back: Value| json!({ "acceptances": ok, "returns": back });
+        assert_eq!(first_verdict(&ev(json!([]), json!([]))), None);
+        assert!(first_verdict(&ev(json!(["2026-12-29T10:00:00.000-0500"]), json!([]))).unwrap().1);
+        assert!(!first_verdict(&ev(json!(["2026-12-29T10:00:00.000-0500"]), json!(["2026-12-28T10:00:00.000-0500"]))).unwrap().1);
+        assert!(first_verdict(&ev(json!(["2026-12-28T23:00:00.000-0500"]), json!(["2026-12-29T03:00:00.000Z", "2026-12-29T05:00:00.000Z"]))).is_some_and(|v| !v.1));
+        let rows = vec![
+            ("WEB-1".to_string(), Some("WEB-9".to_string()), ev(json!(["2026-12-29T10:00:00.000Z"]), json!([]))),
+            ("WEB-2".to_string(), Some("WEB-9".to_string()), ev(json!([]), json!(["2026-12-30T10:00:00.000Z"]))),
+            ("API-1".to_string(), None, ev(json!(["2026-12-22T10:00:00.000Z"]), json!([]))),
+        ];
+        let out = first_try_by_area(&rows, &json!({ "areas": { "pay": { "title": "Pagos", "epics": { "WEB-9": {} } }, "idle": { "title": "Nada", "epics": {} } } }));
+        assert_eq!(out["mondays"], json!(["2026-12-28", "2026-12-21"]));
+        assert_eq!(out["rows"][0], json!({ "name": "WEB", "group": true, "weeks": [{ "ok": 1, "all": 2 }, { "ok": 0, "all": 0 }] }));
+        assert_eq!(out["rows"][2]["name"], "Pagos");
+        assert_eq!(out["rows"].as_array().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn earlier_returns_are_counted_up_to_the_one_that_just_arrived() {
+        let _g = crate::testkit::fresh();
+        table();
+        with_db(|db| db.execute("INSERT OR REPLACE INTO learning_tickets VALUES ('WEB-7', NULL, NULL, ?)", [r#"{"returns":["2026-12-23T04:12:10.744-0500","2026-12-30T05:34:37.205-0500"]}"#]).unwrap());
+        let at = |s: &str| crate::core::time::parse(s).unwrap();
+        assert_eq!(returns_before("WEB-7", at("2026-12-30T05:34:37.205-0500")), 1);
+        assert_eq!(returns_before("WEB-7", at("2026-12-30T12:00:00.000Z")), 2);
+        assert_eq!(returns_before("WEB-8", at("2026-12-30T12:00:00.000Z")), 0);
     }
 
     #[test]

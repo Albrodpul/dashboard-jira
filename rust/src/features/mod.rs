@@ -3,6 +3,7 @@ pub mod board_alive;
 pub mod ci_watch;
 pub mod commit_review;
 pub mod claude_token;
+pub mod closing;
 pub mod daily;
 pub mod deploy_status;
 pub mod devservers;

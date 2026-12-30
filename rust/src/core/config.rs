@@ -269,7 +269,7 @@ pub fn normalize(p: &Path) -> PathBuf {
     out
 }
 
-const COMMON_KEYS: [&str; 10] = ["awsAlarms", "cluster", "trustedHosts", "voice", "sessionModel", "sessionProfiles", "launchdLabels", "dailyStyle", "boardAliveMinutes", "reviewerCriteria"];
+const COMMON_KEYS: [&str; 11] = ["awsAlarms", "cluster", "trustedHosts", "voice", "sessionModel", "sessionProfiles", "launchdLabels", "dailyStyle", "boardAliveMinutes", "reviewerCriteria", "closing"];
 
 pub struct Settings {
     pub common: Map<String, Value>,

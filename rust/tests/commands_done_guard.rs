@@ -143,3 +143,46 @@ fn a_returned_card_added_by_the_reporter_records_when_it_came_back() {
     let at = tower::core::time::parse(load()["tasks"]["WEB-4"]["returnedAt"].as_str().unwrap()).unwrap();
     assert!(at > tower::core::time::now_ms() - 60000);
 }
+
+#[test]
+fn with_closing_rules_done_waits_for_the_checks_of_this_round() {
+    let _g = setup();
+    let sb = tower::testkit::sandbox();
+    let file = sb.workspace.join("board.config.json");
+    let plain = fs::read_to_string(&file).unwrap();
+    let mut config: Value = serde_json::from_str(&plain).unwrap();
+    config["closing"] = json!({ "guide": "docs/closing.md", "minPlaces": 2 });
+    fs::write(&file, config.to_string()).unwrap();
+    reset(json!({ "WEB-5": sent("WEB-5", json!({ "kind": "returned", "returnedAt": "2026-11-10T08:30:00.000Z", "returns": 2 })), "OPS-5": sent("OPS-5", json!({})) }), json!({}));
+    cli(&["cause", "WEB-5", "new", "apuntado en docs"]);
+    let first = cli(&["done", "WEB-5,OPS-5", "hecho"]);
+    let checks = sb.dir.join("checks.json");
+    fs::write(&checks, json!({ "places": [{ "where": "Checkout", "case": "card", "how": "browser", "result": "ok" }] }).to_string()).unwrap();
+    let short = cli(&["check", "WEB-5", checks.to_str().unwrap()]);
+    fs::write(&checks, json!({
+        "places": [{ "where": "Checkout", "case": "card", "how": "browser", "result": "ok" }, { "where": "Invoice", "case": "card", "how": "browser", "result": "ok" }],
+        "searched": "grep of the text key in components", "reopened": "saved, reloaded and still there", "after": "paid and saw the closing screen"
+    }).to_string()).unwrap();
+    let full = cli(&["check", "WEB-5", checks.to_str().unwrap()]);
+    let without_cause = cli(&["done", "WEB-5", "hecho"]);
+    let cause = cli(&["common-cause", "WEB-5", "every payment page had its own copy of the rule; now they share one"]);
+    let last = cli(&["done", "WEB-5", "hecho"]);
+    let closed = status_of("WEB-5");
+    mutate(|d| {
+        d["tasks"]["WEB-5"]["status"] = json!("sent");
+        d["tasks"]["WEB-5"]["sentAt"] = json!("2100-01-01T00:00:00.000Z");
+    });
+    let next_round = cli(&["done", "WEB-5", "hecho"]);
+    fs::write(&file, plain).unwrap();
+    assert_ne!(first.code, 0);
+    assert!(first.err.contains("faltan las comprobaciones de cierre") && first.err.contains("ha vuelto 2 veces") && first.err.contains("docs/closing.md"), "{}", first.err);
+    assert_eq!(status_of("OPS-5"), "done", "another project's task has no closing rules");
+    assert_ne!(short.code, 0);
+    assert!(short.err.contains("hay 1 sitios") && short.err.contains("«searched»"), "{}", short.err);
+    assert_eq!(full.code, 0, "{}", full.err);
+    assert!(without_cause.err.contains("causa común") && !without_cause.err.contains("faltan las comprobaciones"), "{}", without_cause.err);
+    assert_eq!(cause.code, 0, "{}", cause.err);
+    assert_eq!(last.code, 0, "{}", last.err);
+    assert_eq!(closed, "done");
+    assert!(next_round.err.contains("faltan las comprobaciones de cierre"));
+}

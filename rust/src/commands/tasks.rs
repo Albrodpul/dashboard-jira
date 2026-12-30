@@ -93,6 +93,7 @@ fn done_refusal(d: &Doc, t: &Value, again: &str) -> Vec<String> {
             .unwrap_or_default();
         out.push(format!("{key}: no se da por hecha porque {why} y no tiene apuntada la causa. Apúntala primero con «board.js cause {key} written|new <dónde estaba escrito, o qué se ha apuntado ahora>» y vuelve a lanzar {again}.{criteria}"));
     }
+    out.extend(crate::features::closing::refusal(t));
     out
 }
 
@@ -108,6 +109,16 @@ fn tail(mut list: Vec<Value>, n: usize) -> Vec<Value> {
 
 pub fn add(args: &Args) -> Result<i32, String> {
     let items = concat(parse_json(&input_or_stdin(args.a()))?);
+    let earlier: std::collections::HashMap<String, i64> = items
+        .iter()
+        .filter(|t| t.get("kind").and_then(Value::as_str) == Some("returned"))
+        .map(|t| {
+            let key = text(t.get("key"));
+            let moved = text(t.get("event")).split('|').nth(1).and_then(crate::core::time::parse).unwrap_or_else(|| crate::core::time::now_ms() - 10 * 60 * 1000);
+            let n = crate::jira::learning::returns_before(&key, moved);
+            (key, n)
+        })
+        .collect();
     let (out, pending) = mutate(|d| {
         let mut out: Vec<String> = Vec::new();
         let mut added = 0;
@@ -164,8 +175,12 @@ pub fn add(args: &Args) -> Result<i32, String> {
                     deleted.shift_remove(&key);
                 }
             }
+            let known = previous.as_ref().map(crate::features::closing::returns).unwrap_or(0);
             if task.get("kind").and_then(Value::as_str) == Some("returned") {
                 task.insert("returnedAt".into(), Value::from(now()));
+                task.insert("returns".into(), Value::from(known.max(earlier.get(&key).copied().unwrap_or(0)) + 1));
+            } else if known > 0 {
+                task.insert("returns".into(), Value::from(known));
             }
             if task.get("kind").and_then(Value::as_str) == Some("comment") {
                 task.insert("commentedAt".into(), Value::from(now()));
@@ -663,6 +678,59 @@ pub fn cause(args: &Args) -> Result<i32, String> {
         println!("{advice}");
     }
     Ok(0)
+}
+
+pub fn common_cause(args: &Args) -> Result<i32, String> {
+    let key = args.a().unwrap_or("").to_string();
+    let note = slice_chars(&args.rest(4), 1000);
+    if key.is_empty() || note.chars().count() < 30 {
+        return Err("Uso: board.js common-cause <CLAVE> <qué tienen en común todas sus devoluciones, y qué casos parecidos cubre el arreglo>".into());
+    }
+    let found = mutate(|d| {
+        let Some(t) = map_mut(d, "tasks").get_mut(&key).filter(|t| truthy(Some(t))) else { return false };
+        t["commonCause"] = json!({ "text": note, "at": now() });
+        true
+    });
+    if !found {
+        return Err(format!("{key} no tiene tarjeta en el tablero"));
+    }
+    println!("Causa común de {key} apuntada. Arregla esa, sin añadir otra excepción.");
+    Ok(0)
+}
+
+pub fn check(args: &Args) -> Result<i32, String> {
+    use crate::features::closing;
+    let key = args.a().unwrap_or("").to_string();
+    let file = args.b().unwrap_or("").to_string();
+    if key.is_empty() || file.is_empty() {
+        return Err("Uso: board.js check <CLAVE> <fichero.json con las comprobaciones de cierre>".into());
+    }
+    let d = load();
+    let Some(t) = task_of(&d, &key).cloned() else { return Err(format!("{key} no tiene tarjeta en el tablero")) };
+    let Some(rules) = closing::rules_for(&t) else {
+        println!("{key} no necesita comprobaciones de cierre.");
+        return Ok(0);
+    };
+    let content = std::fs::read_to_string(&file).map_err(|_| format!("no se puede leer {file}"))?;
+    let input = parse_json(&content)?;
+    let base = std::env::current_dir().unwrap_or_default();
+    let since = closing::since(&t);
+    match closing::evaluate(&input, &t, &rules, &base, &|agent| closing::agent_ran(agent, &key, since)) {
+        Ok(mut summary) => {
+            summary["at"] = Value::from(now());
+            mutate(|d| {
+                if let Some(t) = map_mut(d, "tasks").get_mut(&key) {
+                    t["closing"] = summary.clone();
+                }
+            });
+            println!("Comprobaciones de {key} guardadas en su tarjeta. Ya puedes borrar sus ficheros y avisar con «board.js done {key} …».");
+            Ok(0)
+        }
+        Err(wrong) => {
+            let guide = if rules.guide.is_empty() { String::new() } else { format!("\nCómo se hace: {}", rules.guide) };
+            Err(format!("{key}: las comprobaciones no están completas:\n{}{guide}", wrong.iter().map(|w| format!("- {w}")).collect::<Vec<_>>().join("\n")))
+        }
+    }
 }
 
 fn session_notice(args: &Args) -> Result<i32, String> {

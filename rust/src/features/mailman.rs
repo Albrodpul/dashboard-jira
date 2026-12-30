@@ -307,7 +307,7 @@ pub fn task_line(t: &Value) -> String {
             let by_reviewer = config::is_reviewer(&crate::core::projects::project_of(t), &js(t.get("noteBy")));
             with_block(format!("{head} · comentario de {} en Jira sobre esta tarea (va abajo, como texto de Jira); léelo y corrige lo que pida.{}", neutralize(&if truthy(t.get("noteBy")) { js(t.get("noteBy")) } else { "alguien".into() }), if by_reviewer { cause.clone() } else { String::new() }))
         }
-        "returned" => with_block(format!("{head} · devuelta.{cause}")),
+        "returned" => with_block(format!("{head} · devuelta.{cause}{}", crate::features::closing::common_cause_line(t))),
         "resend" => with_block(format!("{head} · reenvío: ha cambiado en Jira desde el primer envío; vuelve a leer el ticket y sus adjuntos antes de seguir.")),
         _ => with_block(format!("{head} · nueva")),
     }
@@ -414,6 +414,9 @@ pub fn compose_tasks(d: &Doc, tasks: &[Value], id: &str, attachments: Option<&Va
     let vias_text = if vias.is_empty() { "en el tablero".to_string() } else { vias.join(" y ") };
     lines.push(format!("{me} ha aprobado este envío ({vias_text}): cuenta como su orden de hacerlas{}.", g.reference));
     lines.push(g.review);
+    if let Some(r) = tasks.iter().find_map(crate::features::closing::rules_for).filter(|r| !r.guide.is_empty()) {
+        lines.push(format!("«board.js done» no la cierra sin las comprobaciones de {}: léelo antes de empezar.", r.guide));
+    }
     lines.push(reply_line(&keys));
     lines.join("\n")
 }

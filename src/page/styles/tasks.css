@@ -13,6 +13,11 @@
 .notice.partial b { color: var(--back); }
 .notice.done { background: var(--ok-soft); }
 .notice.done b { color: var(--ok); }
+.closing-checks { font-size: 13px; }
+.closing-checks summary { cursor: pointer; color: var(--ink-3); }
+.closing-checks dl { margin: 8px 0 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.closing-checks dt { font-weight: 600; }
+.closing-checks dd { margin: 0 0 6px; color: var(--ink-3); }
 textarea.reply-box { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; width: 100%; resize: vertical; min-height: 64px; }
 .withdrawn { font-size: 12.5px; color: var(--ink-2); background: var(--mute-soft); border-radius: 6px; padding: 8px 10px; }
 .rule { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); margin: 0 0 12px; cursor: pointer; }

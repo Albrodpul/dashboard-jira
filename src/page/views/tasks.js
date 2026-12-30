@@ -311,11 +311,45 @@ function progressLine(t) {
   return h("div", { class: "pg" }, [h("div", { class: "pg-head" }, [h("b", { text: name }), time ? h("span", { text: time }) : null]), steps, h("div", { class: `pg-doing${quiet || !pr.action ? " quiet" : ""}`, text: doing })]);
 }
 
+const openChecks = new Set();
+
+function closingChecks(t) {
+  const c = t.closing;
+  if (t.status !== "done") return null;
+  const cause = t.commonCause ? [tr("Causa común de sus devoluciones"), t.commonCause.text] : null;
+  if (!c) return null;
+  if (c.noCode) return h("div", { class: "state-line", text: tr("Cerrada sin comprobaciones: {why}", { why: c.noCode }) });
+  const facts = [
+    ...c.places.map((p) => [`${p.where} · ${p.case}`, p.how]),
+    [tr("Cómo se buscaron los parecidos"), c.searched],
+    [tr("Al reabrir lo guardado"), c.reopened],
+    [tr("Pasos posteriores"), c.after],
+    c.variants ? [tr("Variantes en el chat"), tr("{n} frases en {langs} idiomas, {runs} veces cada una", { n: c.variants.phrases, langs: c.variants.languages, runs: c.variants.runs })] : null,
+    c.returns ? [tr("Frases de devoluciones"), tr("{n} pasadas; {known} con fallo conocido", { n: c.returns.cases, known: Object.keys(c.returns.known || {}).length })] : null,
+    ...Object.entries((c.returns && c.returns.known) || {}),
+    c.noChat ? [tr("Chat no probado"), c.noChat] : null,
+    cause,
+  ].filter(Boolean);
+  const box = h("details", { class: "closing-checks" }, [
+    h("summary", { text: tr("Comprobado antes de cerrar: {n} sitios o estados", { n: c.places.length }) }),
+    h("dl", {}, facts.flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])),
+  ]);
+  box.open = openChecks.has(t.key);
+  box.addEventListener("toggle", () => {
+    if (!box.isConnected) return;
+    if (box.open) openChecks.add(t.key);
+    else openChecks.delete(t.key);
+  });
+  return box;
+}
+
 function inSession(t, kids) {
   kids.push(h("div", { class: "state-line", text: t.sentAt ? tr("En la sesión {area}, enviada a las {time}.", { area: areaName(t.area) || t.area, time: when(t.sentAt) }) : tr("En la sesión {area}.", { area: areaName(t.area) || t.area }) }));
   stopLines(t, kids);
   sentExtras(t, kids);
   if (t.notice) kids.push(h("div", { class: `notice ${t.status}` }, [h("b", { text: `${NOTICE_LABEL[t.notice.type] || tr("Aviso")} · ${when(t.notice.at)}` }), h("div", { text: t.notice.text })]));
+  const checks = closingChecks(t);
+  if (checks) kids.push(checks);
   if (hasChanges(t)) kids.push(changesList(t, tr("Cambió en Jira después del envío")));
   const acts = [];
   if (t.status === "done") {
