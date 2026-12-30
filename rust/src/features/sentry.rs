@@ -9,6 +9,9 @@ use std::time::Duration;
 
 const API: &str = "https://sentry.io/api/0";
 const CACHE_MS: i64 = 60 * 1000;
+/// Sentry refuses more than a few requests at once for one token.
+const AT_ONCE: usize = 3;
+const TRIES: u32 = 4;
 const STATUSES: [&str; 2] = ["resolved", "ignored"];
 
 struct Cache {
@@ -109,9 +112,17 @@ fn js_number(v: Option<&Value>) -> f64 {
 
 fn project_issues(p: &Project, slug: &str, auth: &str, many: bool) -> Result<Vec<Value>, String> {
     let setting = |k: &str, d: &str| p.sentry.get(k).and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or(d).to_string();
-    let q = [("query", setting("query", "is:unresolved level:error")), ("statsPeriod", setting("period", "14d")), ("sort", "date".into()), ("limit", "25".into())].iter().map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v))).collect::<Vec<_>>().join("&");
+    let q = [("query", setting("query", "is:unresolved level:error")), ("statsPeriod", setting("period", "14d")), ("sort", "date".into()), ("limit", "100".into())].iter().map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v))).collect::<Vec<_>>().join("&");
     let url = format!("{}/projects/{}/{}/issues/?{}", api(), org_of(p).unwrap_or_default(), slug, q);
-    let mut r = agent().get(&url).header("authorization", format!("Bearer {auth}")).call().map_err(|e| e.to_string())?;
+    let ask = || agent().get(&url).header("authorization", format!("Bearer {auth}")).call().map_err(|e| e.to_string());
+    let mut r = ask()?;
+    for wait in 1..TRIES {
+        if r.status().as_u16() != 429 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(700 * u64::from(wait)));
+        r = ask()?;
+    }
     let status = r.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(format!("Sentry respondió {status} para {slug}{}", if many { format!(" ({})", p.name) } else { String::new() }));
@@ -160,10 +171,13 @@ pub fn list_issues(force: bool) -> Value {
     }
     let many = projects().len() > 1;
     let jobs: Vec<(Project, String, String)> = from.iter().flat_map(|p| sentry_projects(p).into_iter().map(move |slug| (p.clone(), slug, token_of(p).unwrap_or_default()))).collect();
-    let results: Vec<Result<Vec<Value>, String>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = jobs.iter().map(|(p, slug, auth)| scope.spawn(move || project_issues(p, slug, auth, many))).collect();
-        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("fallo inesperado".into()))).collect()
-    });
+    let mut results: Vec<Result<Vec<Value>, String>> = Vec::new();
+    for group in jobs.chunks(AT_ONCE) {
+        results.extend(std::thread::scope(|scope| {
+            let handles: Vec<_> = group.iter().map(|(p, slug, auth)| scope.spawn(move || project_issues(p, slug, auth, many))).collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("fallo inesperado".into()))).collect::<Vec<_>>()
+        }));
+    }
     let mut issues: Vec<Value> = Vec::new();
     let mut errors: Vec<Value> = Vec::new();
     for r in results {
@@ -418,6 +432,26 @@ mod tests {
         assert_eq!(crate::core::data::load()["sentry"]["WEB-1"]["state"], "sent");
         assert!(discard("WEB-1"));
         assert_eq!(sentry_issues(&crate::core::data::load()), json!([]));
+    }
+
+    #[test]
+    fn a_request_refused_for_too_many_at_once_is_tried_again() {
+        use std::io::{Read, Write};
+        let _g = fresh();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (status, body) in [("429 Too Many Requests", "{}"), ("200 OK", r#"[{"shortId":"WEB-1","id":"1","title":"Boom"}]"#)] {
+                let (mut c, _) = listener.accept().unwrap();
+                let _ = c.read(&mut [0u8; 4096]);
+                let _ = write!(c, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        *API_OVERRIDE.lock().unwrap() = Some(base);
+        let list = project_issues(&main_project().clone(), "web", "t", false);
+        *API_OVERRIDE.lock().unwrap() = None;
+        server.join().unwrap();
+        assert_eq!(list.unwrap()[0]["id"], "WEB-1");
     }
 
     #[test]
