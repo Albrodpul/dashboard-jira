@@ -8,5 +8,6 @@ pub mod profiles;
 pub mod registry;
 pub mod removals;
 pub mod rotate;
+pub mod test_queue;
 pub mod test_turn;
 pub mod transcriptmerge;

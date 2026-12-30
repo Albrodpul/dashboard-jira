@@ -414,14 +414,87 @@ pub fn skipped_daily(d: &Doc, day: &str) -> bool {
     d.get("dailySkipped").and_then(Value::as_array).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(day)))
 }
 
+const OPEN_TASKS: [&str; 3] = ["approved", "sent", "question"];
+const QUIET_MS: i64 = 15 * 60_000;
+
+/// What is still going on in the main project: open tasks, sessions that said they are still working
+/// (`board.js working on`), and sessions busy now or a few minutes ago. While there is any, nothing goes up.
+pub fn in_progress(d: &Doc, areas: &[Value], live: Option<&[Value]>, now_ms: i64) -> Vec<String> {
+    let main = config::main_project().id.clone();
+    let ours = |x: &Value| x.get("project").and_then(Value::as_str).filter(|p| !p.is_empty()).is_none_or(|p| p == main);
+    let field = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut out = Vec::new();
+    let open = d.get("tasks").and_then(Value::as_object).map(|o| o.values().filter(|t| ours(t) && OPEN_TASKS.contains(&field(t, "status").as_str())).count()).unwrap_or(0);
+    if open > 0 {
+        out.push(if open == 1 { "1 tarea abierta".to_string() } else { format!("{open} tareas abiertas") });
+    }
+    let said = d.get("working").and_then(Value::as_object);
+    let Some(live) = live else {
+        out.push("no se sabe qué hacen las sesiones".into());
+        return out;
+    };
+    for a in areas.iter().filter(|a| ours(a)) {
+        let conversation = field(a, "conversation");
+        let busy = live.iter().find(|s| !conversation.is_empty() && field(s, "conversation") == conversation).is_some_and(|s| {
+            field(s, "status") != "idle"
+                || truthy(s.get("background"))
+                || truthy(s.get("subagents"))
+                || crate::core::time::parse(&field(s, "statusSince")).is_some_and(|t| now_ms - t < QUIET_MS)
+        });
+        if busy || said.is_some_and(|w| w.contains_key(&field(a, "id"))) {
+            out.push(Some(field(a, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| field(a, "id")));
+        }
+    }
+    out
+}
+
+fn going_on(d: &Doc) -> Vec<String> {
+    let s = crate::server::state::state();
+    let areas = s.get("areas").and_then(Value::as_array).cloned().unwrap_or_default();
+    let live = s.get("sessions").and_then(|x| x.get("list")).and_then(Value::as_array).cloned();
+    in_progress(d, &areas, live.as_deref(), crate::core::time::now_ms())
+}
+
+pub fn gave_up(on: bool, primary: bool, clock: &Clock, last: Option<&str>, held: Option<&str>) -> bool {
+    on && primary && clock.min >= RUN_AT_MIN + WINDOW_MIN && held == Some(clock.day.as_str()) && last != Some(clock.day.as_str())
+}
+
 pub fn tick() {
     let d = load();
     let clock = crate::core::hours::clock();
-    if !due(on(&d), crate::cluster::cluster::primary_now(), &clock, last_run(&d).as_deref()) || !claim(&clock) {
-        return;
-    }
-    log("son las 03:00: pasada del modo vacaciones");
-    let text = run_night(true);
+    let primary = crate::cluster::cluster::primary_now();
+    let held = d.get("config").and_then(|c| c.get("vacationHeld")).cloned().unwrap_or(Value::Null);
+    let held_day = held.get("day").and_then(Value::as_str);
+    let text = if gave_up(on(&d), primary, &clock, last_run(&d).as_deref(), held_day) {
+        if !claim(&clock) {
+            return;
+        }
+        let what = held.get("what").and_then(Value::as_str).unwrap_or("");
+        log(&format!("son las 06:00 y seguía en curso: {what}; no se sube nada"));
+        format!("Modo vacaciones: esta noche no he desplegado nada ni he pasado tareas a revisión, porque a las 06:00 seguía en curso: {what}. Lo intento otra vez a las 03:00 de la próxima noche.")
+    } else {
+        if !due(on(&d), primary, &clock, last_run(&d).as_deref()) {
+            return;
+        }
+        let going = going_on(&d);
+        if !going.is_empty() {
+            let what = going.join(", ");
+            if held_day != Some(clock.day.as_str()) || held.get("what").and_then(Value::as_str) != Some(what.as_str()) {
+                log(&format!("en curso, no se sube nada todavía: {what}"));
+                mutate(|d| {
+                    if let Some(c) = d.get_mut("config").and_then(Value::as_object_mut) {
+                        c.insert("vacationHeld".into(), json!({ "day": clock.day, "what": what }));
+                    }
+                });
+            }
+            return;
+        }
+        if !claim(&clock) {
+            return;
+        }
+        log("nada en curso: pasada del modo vacaciones");
+        run_night(true)
+    };
     if crate::features::telegram::token().is_some()
         && let Err(e) = crate::features::telegram::send(&format!("Tablero: {text}"), None, &json!({ "role": "orchestrator" }))
     {
@@ -467,6 +540,38 @@ mod tests {
         let prompt = report_prompt(&f);
         assert!(prompt.contains("Arreglar el pago — Hecho y probado") && !prompt.contains("A-1"), "{prompt}");
         assert!(day_report(&Doc::new(), since).contains("Nada automático"));
+    }
+
+    #[test]
+    fn nothing_goes_up_while_a_task_a_session_or_a_recheck_is_still_going() {
+        let _g = fresh();
+        let now = crate::core::time::parse("2026-12-31T02:00:00Z").unwrap();
+        let areas = [json!({ "id": "pay", "name": "Pagos", "conversation": "c1" }), json!({ "id": "chat", "name": "Chat", "conversation": "c2" }), json!({ "id": "x", "name": "Otro proyecto", "conversation": "c3", "project": "otro" })];
+        let doc = |v: Value| -> Doc { serde_json::from_value(v).unwrap() };
+        let quiet = json!({ "conversation": "c1", "status": "idle", "background": false, "subagents": 0, "statusSince": "2026-12-31T01:00:00Z" });
+        let other = json!({ "conversation": "c3", "status": "busy" });
+        let done = doc(json!({ "tasks": { "A-1": { "status": "done" }, "A-2": { "status": "partial" } } }));
+        assert!(in_progress(&done, &areas, Some(&[quiet.clone(), other]), now).is_empty());
+        for status in ["approved", "sent", "question"] {
+            assert_eq!(in_progress(&doc(json!({ "tasks": { "A-1": { "status": status } } })), &areas, Some(&[]), now), ["1 tarea abierta"]);
+        }
+        for (k, v) in [("status", json!("busy")), ("background", json!(true)), ("subagents", json!(1)), ("statusSince", json!("2026-12-31T01:50:00Z"))] {
+            let mut s = quiet.clone();
+            s[k] = v;
+            assert_eq!(in_progress(&done, &areas, Some(&[s]), now), ["Pagos"], "{k}");
+        }
+        assert_eq!(in_progress(&doc(json!({ "working": { "chat": { "what": "repaso" } } })), &areas, Some(&[quiet]), now), ["Chat"]);
+        assert!(!in_progress(&done, &areas, None, now).is_empty());
+    }
+
+    #[test]
+    fn a_night_that_never_gets_quiet_is_given_up_once_at_six() {
+        let c = |min| clock("2026-12-31", min);
+        assert!(!gave_up(true, true, &c(5 * 60 + 59), None, Some("2026-12-31")));
+        assert!(gave_up(true, true, &c(6 * 60), None, Some("2026-12-31")));
+        assert!(!gave_up(true, true, &c(6 * 60), Some("2026-12-31"), Some("2026-12-31")));
+        assert!(!gave_up(true, true, &c(6 * 60), None, Some("2026-12-30")));
+        assert!(!gave_up(false, true, &c(6 * 60), None, Some("2026-12-31")));
     }
 
     fn clock(day: &str, min: u32) -> Clock {

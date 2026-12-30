@@ -657,6 +657,50 @@ pub fn yolo_at(args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+pub fn test_turn(_args: &Args) -> Result<i32, String> {
+    let who = crate::commands::caller::who_calls(None).map(|w| text(w.get("conversation"))).filter(|c| !c.is_empty()).ok_or("Solo una sesión puede pedir turno de tests.")?;
+    if crate::sessions::test_queue::wait(&crate::sessions::test_queue::dir_in(&crate::core::data::DATA_DIR), &who) {
+        println!("Te toca: lanza ahora la pasada de tests. El hueco es tuyo durante 4 minutos; si tienes varias, júntalas en una orden, una detrás de otra.");
+        return Ok(0);
+    }
+    Err("Tres horas esperando y sin hueco: vuelve a pedir turno si aún te hace falta.".into())
+}
+
+const WORKING_USAGE: &str = "Uso: board.js working on \"<qué estás repasando>\" | off | list (mientras esté puesto, el despliegue de la noche del modo vacaciones espera)";
+
+pub fn working(args: &Args) -> Result<i32, String> {
+    let sub = args.a().unwrap_or("");
+    if sub == "list" {
+        let list = crate::core::data::read_key("working").and_then(|w| w.as_object().cloned()).unwrap_or_default();
+        if list.is_empty() {
+            println!("Ninguna sesión ha dicho que siga trabajando.");
+        }
+        for (id, w) in &list {
+            println!("{id} · desde {} · {}", text(w.get("at")), text(w.get("what")));
+        }
+        return Ok(0);
+    }
+    let what = args.rest(4);
+    if !["on", "off"].contains(&sub) || (sub == "on" && what.trim().is_empty()) {
+        return Err(WORKING_USAGE.into());
+    }
+    let id = crate::commands::caller::who_calls(None).and_then(|w| w.get("area").and_then(|a| a.get("id")).and_then(Value::as_str).map(str::to_string)).ok_or("Solo una sesión de área registrada en el tablero puede decir que sigue trabajando.")?;
+    crate::core::data::mutate(|d| {
+        let list = d.entry("working").or_insert_with(|| json!({}));
+        if !list.is_object() {
+            *list = json!({});
+        }
+        let list = list.as_object_mut().unwrap();
+        if sub == "on" {
+            list.insert(id.clone(), json!({ "what": what.trim(), "at": crate::core::data::now() }));
+        } else {
+            list.shift_remove(&id);
+        }
+    });
+    println!("{}", if sub == "on" { "Apuntado: el despliegue de la noche espera a que lo quites con «board.js working off»." } else { "Quitado: por tu parte ya se puede desplegar." });
+    Ok(0)
+}
+
 pub fn learning_read(_args: &Args) -> Result<i32, String> {
     let n = crate::jira::learning::read_jira()?;
     println!("{n} ticket(s) leídos de Jira para la pestaña Aprendizaje");

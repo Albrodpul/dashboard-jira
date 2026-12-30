@@ -13,6 +13,7 @@ const WORKER_GB: f64 = 0.45;
 const RESERVE_GB: f64 = 3.0;
 const MIN_FREE_PCT: f64 = 20.0;
 const BROWSER_FREE_PCT: f64 = 12.0;
+pub const TAKE_A_TURN: &str = "Pide turno: lanza en segundo plano «board.js test-turn» y sigue con otra cosa; termina cuando te toca, y entonces tienes 4 minutos de hueco reservado para lanzar la pasada. No insistas sin turno ni mates la de otra sesión.";
 
 static RUN: LazyLock<Regex> = LazyLock::new(|| {
     let start = r"(?:^|[;|&({\n`]|\b(?:do|then|else|if|elif|while|until)\s)\s*";
@@ -70,6 +71,7 @@ pub struct DecideOptions<'a> {
     pub file: Option<PathBuf>,
     pub now_ms: Option<i64>,
     pub load: Option<Option<Load>>,
+    pub queue: Option<(PathBuf, String)>,
 }
 
 fn sysctl(names: &[&str]) -> Option<Vec<String>> {
@@ -115,7 +117,7 @@ pub fn budget(l: &Load, passes: usize, running_workers: f64, claimed_workers: f6
     } else {
         return Ok(n as usize);
     };
-    Err(format!("No lanzo esta pasada: {why} (context/TESTS-CI.md). Espera a que acabe una (no la mates ni la relances) y vuelve a lanzarla; mientras, sigue con otra cosa."))
+    Err(format!("No lanzo esta pasada: {why} (context/TESTS-CI.md). {TAKE_A_TURN}"))
 }
 
 pub fn is_browser_launch(tool: &str, command: Option<&str>) -> bool {
@@ -222,7 +224,7 @@ pub fn launches_several(command: &str) -> bool {
     })
 }
 
-fn processes() -> Vec<Process> {
+pub fn processes() -> Vec<Process> {
     let Ok(out) = crate::core::platform::cmd("/bin/ps").args(["-axo", "pid=,ppid=,command="]).output() else { return Vec::new() };
     if !out.status.success() {
         return Vec::new();
@@ -325,7 +327,7 @@ pub fn plan(command: &str, passes: usize) -> Plan {
         return Plan::of("none");
     }
     if passes >= MAX_PASSES {
-        return Plan { kind: "wait", reason: Some(format!("Ya hay {passes} pasadas de tests del back en marcha en este ordenador y más a la vez lo dejan sin memoria ni CPU (context/TESTS-CI.md). Espera a que acabe una (no la mates ni la relances) y vuelve a lanzar esta; mientras, sigue con otra cosa.")), command: None };
+        return Plan { kind: "wait", reason: Some(format!("Ya hay {passes} pasadas de tests del back en marcha en este ordenador y más a la vez lo dejan sin memoria ni CPU (context/TESTS-CI.md). {TAKE_A_TURN}")), command: None };
     }
     let next = with_processes(command, if passes > 0 { SECOND } else { FIRST });
     if next == command { Plan::of("go") } else { Plan { kind: "go", reason: None, command: Some(next) } }
@@ -337,6 +339,13 @@ pub fn decide(command: &str, options: &DecideOptions) -> Plan {
     }
     if launches_several(command) {
         return Plan { kind: "several", reason: Some("No lanzo este comando: arranca varias pasadas de tests del back a la vez y el turno solo puede contar una (context/TESTS-CI.md). Lánzalas seguidas, sin «&», o júntalas en una sola con --parallel.".into()), command: None };
+    }
+    if let Some((dir, who)) = &options.queue {
+        let now = options.now_ms.unwrap_or_else(crate::core::time::now_ms);
+        let ahead = crate::sessions::test_queue::ahead(dir, who, now);
+        if ahead > 0 {
+            return Plan { kind: "wait", reason: Some(format!("No lanzo esta pasada: hay {ahead} sesión(es) por delante esperando turno (context/TESTS-CI.md). {TAKE_A_TURN}")), command: None };
+        }
     }
     let file = options.file.clone().unwrap_or_else(claims_file);
     let now_ms = options.now_ms.unwrap_or_else(crate::core::time::now_ms);
@@ -359,6 +368,9 @@ pub fn decide(command: &str, options: &DecideOptions) -> Plan {
         let n = workers_of(p.command.as_deref().unwrap_or(command));
         claims.push(serde_json::json!({ "at": now_ms, "n": n }));
         let _ = std::fs::write(&file, crate::core::json::stringify(&Value::Array(claims)));
+        if let Some((dir, who)) = &options.queue {
+            crate::sessions::test_queue::leave(dir, who);
+        }
     }
     p
 }
@@ -413,7 +425,7 @@ mod tests {
             "ls tests | xargs -P 4 -n1 php artisan test",
         ] {
             assert!(launches_several(c), "{c}");
-            assert_eq!(decide(c, &DecideOptions { list: Some(&[]), file: None, now_ms: Some(1000), load: Some(None) }).kind, "several");
+            assert_eq!(decide(c, &DecideOptions { list: Some(&[]), file: None, now_ms: Some(1000), load: Some(None), queue: None }).kind, "several");
         }
         for c in [
             "for f in a b; do php artisan test $f 2>&1 | tail -5; done",
@@ -466,7 +478,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("turn-{}-{}", std::process::id(), crate::core::time::now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("test-turn.json");
-        let at = |now_ms: i64| decide("php artisan test --parallel tests", &DecideOptions { list: Some(&[]), file: Some(file.clone()), now_ms: Some(now_ms), load: Some(None) });
+        let at = |now_ms: i64| decide("php artisan test --parallel tests", &DecideOptions { list: Some(&[]), file: Some(file.clone()), now_ms: Some(now_ms), load: Some(None), queue: None });
         let a = at(1000);
         let b = at(2000);
         let c = at(3000);
@@ -509,9 +521,23 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("turnload-{}-{}", std::process::id(), crate::core::time::now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("test-turn.json");
-        let at = |now_ms: i64| decide("php artisan test --parallel tests", &DecideOptions { list: Some(&[]), file: Some(file.clone()), now_ms: Some(now_ms), load: Some(Some(mac(1.0, 60.0))) });
+        let at = |now_ms: i64| decide("php artisan test --parallel tests", &DecideOptions { list: Some(&[]), file: Some(file.clone()), now_ms: Some(now_ms), load: Some(Some(mac(1.0, 60.0))), queue: None });
         assert!(at(1000).command.unwrap().contains("--processes=9"));
         assert_eq!(at(2000).kind, "wait");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_does_not_jump_the_line_and_the_one_with_the_turn_uses_it_up() {
+        let dir = std::env::temp_dir().join(format!("turnline-{}-{}", std::process::id(), crate::core::time::now_ms()));
+        let queue = dir.join("test-queue");
+        assert!(crate::sessions::test_queue::step(&queue, "a", 1000, &|| true));
+        let at = |who: &str, now_ms: i64| decide("php artisan test tests/Unit", &DecideOptions { list: Some(&[]), file: Some(dir.join("test-turn.json")), now_ms: Some(now_ms), load: Some(Some(mac(1.0, 60.0))), queue: Some((queue.clone(), who.into())) });
+        let refused = at("b", 2000);
+        assert_eq!(refused.kind, "wait");
+        assert!(refused.reason.unwrap().contains("1 sesión(es) por delante"));
+        assert_eq!(at("a", 3000).kind, "go");
+        assert_eq!(at("b", 60000).kind, "go");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

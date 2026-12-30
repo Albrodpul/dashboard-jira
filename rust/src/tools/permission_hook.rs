@@ -115,7 +115,9 @@ impl Hook {
             Some(dir) => dir.join("test-turn.json"),
             None => std::env::temp_dir().join("tower-test-turn.json"),
         };
-        let options = crate::sessions::test_turn::DecideOptions { list: None, file: Some(file), now_ms: None, load: None };
+        let who = text(self.event.get("session_id"));
+        let queue = data_dir().filter(|_| !who.is_empty()).map(|d| (crate::sessions::test_queue::dir_in(&d), who));
+        let options = crate::sessions::test_turn::DecideOptions { list: None, file: Some(file), now_ms: None, load: None, queue };
         let plan = std::panic::catch_unwind(|| crate::sessions::test_turn::decide(&command, &options)).ok()?;
         if plan.kind == "wait" {
             self.tell_test_wait(true);
