@@ -120,6 +120,11 @@ pub fn budget(l: &Load, passes: usize, running_workers: f64, claimed_workers: f6
     Err(format!("No lanzo esta pasada: {why} (context/TESTS-CI.md). {TAKE_A_TURN}"))
 }
 
+/// The turn was given when there was room: a busy CPU since then does not take it back, only short memory or the ceiling.
+fn turn_is_enough(l: &Load, passes: usize) -> bool {
+    passes < HARD_MAX_PASSES && !l.critical && l.free_pct >= MIN_FREE_PCT
+}
+
 pub fn is_browser_launch(tool: &str, command: Option<&str>) -> bool {
     if tool.starts_with("mcp__playwright") {
         return tool.ends_with("browser_navigate");
@@ -363,7 +368,13 @@ pub fn decide(command: &str, options: &DecideOptions) -> Plan {
         None => measure(),
     };
     let claimed: f64 = claims.iter().map(claim_workers).sum();
-    let p = plan_with_load(command, running_passes(Some(list)) + claims.len(), load.as_ref(), running_workers(list) as f64, claimed);
+    let passes = running_passes(Some(list)) + claims.len();
+    let mut p = plan_with_load(command, passes, load.as_ref(), running_workers(list) as f64, claimed);
+    let my_turn = options.queue.as_ref().is_some_and(|(dir, who)| crate::sessions::test_queue::holds_turn(dir, who, now_ms));
+    if p.kind == "wait" && my_turn && load.as_ref().is_some_and(|l| turn_is_enough(l, passes)) {
+        let next = with_processes(command, 2);
+        p = Plan { kind: "go", reason: None, command: (next != command).then_some(next) };
+    }
     if p.kind == "go" {
         let n = workers_of(p.command.as_deref().unwrap_or(command));
         claims.push(serde_json::json!({ "at": now_ms, "n": n }));
@@ -538,6 +549,20 @@ mod tests {
         assert!(refused.reason.unwrap().contains("1 sesión(es) por delante"));
         assert_eq!(at("a", 3000).kind, "go");
         assert_eq!(at("b", 60000).kind, "go");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_turn_survives_a_busy_cpu_but_not_short_memory() {
+        let dir = std::env::temp_dir().join(format!("turnkept-{}-{}", std::process::id(), crate::core::time::now_ms()));
+        let queue = dir.join("test-queue");
+        assert!(crate::sessions::test_queue::step(&queue, "a", 1000, &|| true));
+        let running = [p("9", "1", "php artisan test tests/Unit")];
+        let at = |who: &str, free: f64| decide("php artisan test --parallel tests", &DecideOptions { list: Some(&running), file: Some(dir.join("test-turn.json")), now_ms: Some(2000), load: Some(Some(mac(33.8, free))), queue: Some((queue.clone(), who.into())) });
+        assert_eq!(at("a", 15.0).kind, "wait");
+        assert_eq!(at("b", 30.0).kind, "wait");
+        assert!(at("a", 30.0).command.unwrap().contains("--processes=2"));
+        assert_eq!(at("a", 30.0).kind, "wait");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

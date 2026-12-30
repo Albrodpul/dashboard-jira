@@ -31,6 +31,9 @@ const fn list(id: &'static str, cap: Option<usize>) -> Spec {
     Spec { kind: Kind::List, id, cap, ascending: false, at: None }
 }
 
+/// A session may check an order hours after getting it, and a busy day passes 300 deliveries.
+pub const KEPT_DELIVERIES: usize = 1000;
+
 pub const SPECS: [(&str, Spec); 19] = [
     ("config", map()),
     ("aliases", map()),
@@ -46,7 +49,7 @@ pub const SPECS: [(&str, Spec); 19] = [
     ("reports", list("at", Some(20))),
     ("permissionRules", Spec { kind: Kind::List, id: "key", cap: None, ascending: true, at: None }),
     ("restrictions", Spec { kind: Kind::List, id: "id", cap: None, ascending: false, at: Some("createdAt") }),
-    ("deliveries", list("id", Some(120))),
+    ("deliveries", list("id", Some(KEPT_DELIVERIES))),
     ("relays", list("id", Some(60))),
     ("refreshRequest", doc()),
     ("lastReview", doc()),

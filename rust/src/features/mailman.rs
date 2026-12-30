@@ -980,11 +980,18 @@ fn mark_failed(d: &mut Doc, job: &Value, ids: &[String], error: &str, now_iso: &
     attempts
 }
 
-fn record_delivery(d: &mut Doc, entry: Value) {
+fn record_delivery(d: &mut Doc, mut entry: Value) {
+    if text(&entry, "kind") == "relay" {
+        let ids = entry.get("ids").and_then(Value::as_array).cloned().unwrap_or_default();
+        let sent: Vec<Value> = records_of(d, "relays").into_iter().filter(|r| r.get("id").is_some_and(|i| ids.contains(i))).collect();
+        if !sent.is_empty() {
+            entry["peer"] = Value::from(sent.iter().any(|r| text(r, "via") == "peer"));
+        }
+    }
     let id = entry.get("id").cloned();
     let mut list = vec![entry];
     list.extend(records_of(d, "deliveries").into_iter().filter(|x| x.get("id") != id.as_ref()));
-    list.truncate(120);
+    list.truncate(crate::core::records::KEPT_DELIVERIES);
     d.insert("deliveries".into(), Value::Array(list));
 }
 
