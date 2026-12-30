@@ -122,6 +122,7 @@ fn resume_work() {
 fn promote(reason: &str, manual: bool) {
     st_set("role", json!("primary"));
     st_set("since", json!(now()));
+    st_set("wokeStale", Value::Null);
     st_set("manual", json!(manual));
     save();
     log(&format!("paso a mandar: {reason}"));
@@ -155,6 +156,7 @@ fn promote(reason: &str, manual: bool) {
 fn demote(reason: &str) {
     st_set("role", json!("follower"));
     st_set("since", json!(now()));
+    st_set("wokeStale", Value::Null);
     st_set("manual", json!(false));
     save();
     log(&format!("dejo de mandar: {reason}"));

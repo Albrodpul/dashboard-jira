@@ -1075,8 +1075,16 @@ fn tick() {
     }
 }
 
+static NOT_LEADING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 fn watch_primary() {
-    if !crate::cluster::cluster::host_may_run() {
+    use std::sync::atomic::Ordering::SeqCst;
+    if crate::cluster::cluster::host_may_run() {
+        NOT_LEADING.store(0, SeqCst);
+    } else {
+        if NOT_LEADING.fetch_add(1, SeqCst) == 0 {
+            return;
+        }
         let running: Vec<(String, String)> = sessions().values().filter(|s| s.pty.is_some()).map(|s| (s.conversation.clone(), s.name.clone())).collect();
         for (conversation, name) in running {
             if stop(&conversation) {
