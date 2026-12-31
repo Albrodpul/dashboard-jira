@@ -472,3 +472,7 @@ The first night with the closing checks, fifteen sessions rechecked at the same 
 
 - `closing.deepAreas` lists the areas with a full recheck; chat prefixes, returned tasks and tasks the reviewer commented on are always full. Without the key everything stays full. A short one asks for one place (`shortPlaces`), how the similar places were searched, and the reviewer agent; reopening and later steps are optional. The search is kept because fixing only the example in the ticket is what caused most returns.
 - `closing.atOnce` limits how many sessions hold `board.js working on`. The next ones are written down as waiting, still count as work in progress for the night deployment, and the board tells the one that has waited longest when a place is free. A place held for more than 12 hours stops counting, so a closed session does not block the rest.
+
+## A server left on is not work in progress (2026-12-31)
+
+The night deployment would never have gone out: a tester had started the local site and API in the background, and two hours after its session finished the board still counted it as busy, with two helpers running. Shells whose command only starts a server (`is_server`) no longer keep a helper alive, and a session whose background shells are all servers has `onlyServers`, which the night check ignores. `background` itself stays true, because putting that session to sleep would take the servers with it.

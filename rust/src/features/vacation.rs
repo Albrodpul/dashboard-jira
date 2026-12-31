@@ -437,7 +437,7 @@ pub fn in_progress(d: &Doc, areas: &[Value], live: Option<&[Value]>, now_ms: i64
         let conversation = field(a, "conversation");
         let busy = live.iter().find(|s| !conversation.is_empty() && field(s, "conversation") == conversation).is_some_and(|s| {
             field(s, "status") != "idle"
-                || truthy(s.get("background"))
+                || (truthy(s.get("background")) && !truthy(s.get("onlyServers")))
                 || truthy(s.get("subagents"))
                 || crate::core::time::parse(&field(s, "statusSince")).is_some_and(|t| now_ms - t < QUIET_MS)
         });
@@ -555,6 +555,10 @@ mod tests {
         for status in ["approved", "sent", "question"] {
             assert_eq!(in_progress(&doc(json!({ "tasks": { "A-1": { "status": status } } })), &areas, Some(&[]), now), ["1 tarea abierta"]);
         }
+        let mut serving = quiet.clone();
+        serving["background"] = json!(true);
+        serving["onlyServers"] = json!(true);
+        assert!(in_progress(&done, &areas, Some(&[serving]), now).is_empty());
         for (k, v) in [("status", json!("busy")), ("background", json!(true)), ("subagents", json!(1)), ("statusSince", json!("2026-12-31T01:50:00Z"))] {
             let mut s = quiet.clone();
             s[k] = v;

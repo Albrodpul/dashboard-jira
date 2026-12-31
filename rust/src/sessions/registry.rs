@@ -34,6 +34,9 @@ static TRANSCRIPT_PATHS: LazyLock<Mutex<HashMap<String, PathBuf>>> = LazyLock::n
 static TITLE_CACHE: LazyLock<Mutex<HashMap<String, TitleMark>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static SUBAGENT_CACHE: LazyLock<Mutex<HashMap<PathBuf, SubagentState>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static SHELL_COMMANDS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+static SHELL_PARENTS: LazyLock<Mutex<Vec<(i64, String)>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+static SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bartisan serve\b|\bphp[0-9.]* (?:-\S+ (?:\S+=\S+ )?)*-S |\bnpm run (?:dev|start|preview)\b|\bnuxt(?:i)? (?:dev|start|preview)\b|\buvicorn\b|\.output/server/index\.mjs").unwrap());
+static NOT_A_SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bartisan test\b|phpunit|paratest|vitest|playwright|pytest|npm (?:run )?test|run_bank|check\.sh").unwrap());
 static SHELL_WATCHING: AtomicBool = AtomicBool::new(false);
 static CUSTOM_TITLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""customTitle":"((?:[^"\\]|\\.)*)""#).unwrap());
 static MARK_SPLIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"['"`]|&&|\|\||[;|<>]"#).unwrap());
@@ -187,8 +190,10 @@ fn keep_shells(list: Vec<String>) -> Vec<String> {
 fn refresh_shell_commands() {
     std::thread::spawn(|| {
         if !cfg!(windows) {
-            if let Some(out) = output_within(crate::core::platform::cmd("ps").args(["-axww", "-o", "command="]), Duration::from_millis(20000)) {
-                *SHELL_COMMANDS.lock().unwrap() = keep_shells(out.split('\n').map(String::from).collect());
+            if let Some(out) = output_within(crate::core::platform::cmd("ps").args(["-axww", "-o", "ppid=,command="]), Duration::from_millis(20000)) {
+                let rows: Vec<(i64, String)> = out.lines().filter_map(|l| l.trim_start().split_once(' ')).filter_map(|(p, c)| Some((p.parse().ok()?, c.trim_start().to_string()))).collect();
+                *SHELL_COMMANDS.lock().unwrap() = keep_shells(rows.iter().map(|(_, c)| c.clone()).collect());
+                *SHELL_PARENTS.lock().unwrap() = rows.into_iter().filter(|(_, c)| is_tool_shell(c)).collect();
             }
             return;
         }
@@ -227,6 +232,25 @@ fn output_within(cmd: &mut std::process::Command, limit: Duration) -> Option<Str
             }
         }
     }
+}
+
+fn is_tool_shell(command: &str) -> bool {
+    command.contains("shell-snapshots/")
+}
+
+/// A local server left on (the site, the API) is not work in progress.
+fn is_server(command: &str) -> bool {
+    SERVER.is_match(command) && !NOT_A_SERVER.is_match(command)
+}
+
+fn all_servers(shells: &[(i64, String)], pid: i64) -> bool {
+    let mut own = shells.iter().filter(|(p, _)| *p == pid).peekable();
+    own.peek().is_some() && own.all(|(_, c)| is_server(c))
+}
+
+fn only_servers(pid: Option<&Value>) -> bool {
+    watch_shells();
+    pid.and_then(Value::as_i64).is_some_and(|p| all_servers(&SHELL_PARENTS.lock().unwrap(), p))
 }
 
 fn watch_shells() {
@@ -314,7 +338,7 @@ fn running_subagents(session_id: &str) -> usize {
         }
         watch_shells();
         let shells = SHELL_COMMANDS.lock().unwrap();
-        if s.background.iter().any(|m| shells.iter().any(|c| c.contains(m.as_str()))) {
+        if s.background.iter().any(|m| shells.iter().any(|c| c.contains(m.as_str()) && !is_server(c))) {
             n += 1;
         }
     }
@@ -489,6 +513,7 @@ pub fn live_sessions() -> Option<Vec<Value>> {
             "status": status,
             "subagents": subagents,
             "background": e.get("background").cloned().unwrap_or(Value::Null),
+            "onlyServers": truthy(e.get("background")) && only_servers(e.get("pid")),
             "backgroundWhat": if status != "busy" { background_what(&conversation).filter(|w| truthy(e.get("background")) || w.get("tool").and_then(|t| t.as_str()).is_some_and(|t| t.starts_with("mcp__"))).unwrap_or(Value::Null) } else { Value::Null },
             "project": project.id,
             "statusSince": status_since,
@@ -956,6 +981,19 @@ mod tests {
     #[test]
     fn a_session_whose_only_activity_is_its_own_background_shell_is_idle() {
         assert_eq!(live_status(Some("shell"), 0), "idle");
+    }
+
+    #[test]
+    fn a_server_left_on_is_not_work_but_a_test_run_next_to_it_is() {
+        let shell = |c: &str| format!("/bin/zsh -c source /x/shell-snapshots/s.sh && eval '{c}'");
+        let api = shell("cd api && PHP_CLI_SERVER_WORKERS=4 php artisan serve --port=8000 --no-reload > /dev/null 2>&1");
+        let site = shell("cd site && npm run dev > /tmp/site.log 2>&1");
+        let tests = shell("php artisan test tests/Unit");
+        assert!(is_tool_shell(&api) && is_server(&api) && is_server(&site));
+        assert!(!is_server(&tests) && !is_server(&shell("npm run dev & npx playwright test")));
+        assert!(all_servers(&[(7, api.clone()), (7, site.clone()), (8, tests.clone())], 7));
+        assert!(!all_servers(&[(7, api), (7, tests)], 7));
+        assert!(!all_servers(&[(8, site)], 7));
     }
 
     #[test]
