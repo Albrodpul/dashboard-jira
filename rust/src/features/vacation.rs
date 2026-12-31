@@ -435,17 +435,34 @@ pub fn in_progress(d: &Doc, areas: &[Value], live: Option<&[Value]>, now_ms: i64
     };
     for a in areas.iter().filter(|a| ours(a)) {
         let conversation = field(a, "conversation");
-        let busy = live.iter().find(|s| !conversation.is_empty() && field(s, "conversation") == conversation).is_some_and(|s| {
-            field(s, "status") != "idle"
-                || (truthy(s.get("background")) && !truthy(s.get("onlyServers")))
-                || truthy(s.get("subagents"))
-                || crate::core::time::parse(&field(s, "statusSince")).is_some_and(|t| now_ms - t < QUIET_MS)
-        });
+        let busy = live.iter().find(|s| !conversation.is_empty() && field(s, "conversation") == conversation).is_some_and(|s| session_busy(s, now_ms));
         if busy || said.is_some_and(|w| w.contains_key(&field(a, "id"))) {
             out.push(Some(field(a, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| field(a, "id")));
         }
     }
     out
+}
+
+fn session_busy(s: &Value, now_ms: i64) -> bool {
+    let field = |k: &str| s.get(k).and_then(Value::as_str).unwrap_or("");
+    field("status") != "idle"
+        || (truthy(s.get("background")) && !truthy(s.get("onlyServers")))
+        || truthy(s.get("subagents"))
+        || crate::core::time::parse(field("statusSince")).is_some_and(|t| now_ms - t < QUIET_MS)
+}
+
+/// Whether a work session of any project is busy now or was a few minutes ago. Unknown counts as busy.
+pub fn any_session_busy(areas: &[Value], live: Option<&[Value]>, now_ms: i64) -> bool {
+    let Some(live) = live else { return true };
+    let conversation = |x: &Value| x.get("conversation").and_then(Value::as_str).unwrap_or("").to_string();
+    areas.iter().map(conversation).filter(|c| !c.is_empty()).any(|c| live.iter().any(|s| conversation(s) == c && session_busy(s, now_ms)))
+}
+
+pub fn sessions_working() -> bool {
+    let s = crate::server::state::state();
+    let areas = s.get("areas").and_then(Value::as_array).cloned().unwrap_or_default();
+    let live = s.get("sessions").and_then(|x| x.get("list")).and_then(Value::as_array).cloned();
+    any_session_busy(&areas, live.as_deref(), crate::core::time::now_ms())
 }
 
 fn going_on(d: &Doc) -> Vec<String> {
@@ -566,6 +583,18 @@ mod tests {
         }
         assert_eq!(in_progress(&doc(json!({ "working": { "chat": { "what": "repaso" } } })), &areas, Some(&[quiet]), now), ["Chat"]);
         assert!(!in_progress(&done, &areas, None, now).is_empty());
+    }
+
+    #[test]
+    fn a_work_session_of_any_project_counts_as_busy_and_a_session_that_is_not_an_area_does_not() {
+        let now = crate::core::time::parse("2026-12-31T18:30:00Z").unwrap();
+        let areas = [json!({ "id": "x", "conversation": "c1", "project": "otro" }), json!({ "id": "closed" })];
+        let s = |c: &str, status: &str, since: &str| json!({ "conversation": c, "status": status, "background": false, "subagents": 0, "statusSince": since });
+        let old = "2026-12-31T18:00:00Z";
+        assert!(any_session_busy(&areas, Some(&[s("c1", "busy", old)]), now));
+        assert!(any_session_busy(&areas, Some(&[s("c1", "idle", "2026-12-31T18:20:00Z")]), now));
+        assert!(!any_session_busy(&areas, Some(&[s("c1", "idle", old), s("board", "busy", old)]), now));
+        assert!(any_session_busy(&areas, None, now));
     }
 
     #[test]

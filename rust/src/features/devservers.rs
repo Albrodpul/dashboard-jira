@@ -377,11 +377,23 @@ pub fn schedule() -> Result<(), String> {
         set_day("autoStartedOn", &t.day);
         start_all(true, None)?;
     }
-    if t.min >= stop_at && t.min < stop_at + STOP_WINDOW_MIN && ds.get("autoStoppedOn").and_then(Value::as_str) != Some(t.day.as_str()) && crate::core::hours::overtime().is_none() {
+    let on_day = |k: &str| ds.get(k).and_then(Value::as_str) == Some(t.day.as_str());
+    if stop_due(t.min, stop_at, on_day("autoStoppedOn"), on_day("autoStopHeldOn")) && crate::core::hours::overtime().is_none() {
+        if crate::features::vacation::sessions_working() {
+            if !on_day("autoStopHeldOn") {
+                set_day("autoStopHeldOn", &t.day);
+            }
+            return Ok(());
+        }
         set_day("autoStoppedOn", &t.day);
         stop_all(None)?;
     }
     Ok(())
+}
+
+/// The stop is due during the window after the workday, and past it only if a working session held it back.
+fn stop_due(min: u32, stop_at: u32, stopped: bool, held: bool) -> bool {
+    !stopped && min >= stop_at && (held || min < stop_at + STOP_WINDOW_MIN)
 }
 
 fn set_day(key: &str, day: &str) {
@@ -432,6 +444,16 @@ mod tests {
         crate::core::config::forget_projects();
         assert!(!servers(None, false).iter().any(|s| s["project"] == "otra"));
         assert!(crate::features::tunnel::status()["ports"].as_array().unwrap().contains(&json!(39998)));
+    }
+
+    #[test]
+    fn the_evening_stop_waits_past_its_window_only_when_a_session_held_it() {
+        assert!(!stop_due(1169, 1170, false, false));
+        assert!(stop_due(1170, 1170, false, false));
+        assert!(!stop_due(1180, 1170, false, false));
+        assert!(stop_due(1300, 1170, false, true));
+        assert!(!stop_due(1300, 1170, true, true));
+        assert!(!stop_due(600, 1170, false, true));
     }
 
     #[test]
