@@ -315,6 +315,7 @@ const openChecks = new Set();
 
 function closingChecks(t) {
   const c = t.closing;
+  const doubtful = ((c && c.variants && c.variants.doubtful) || 0) + ((c && c.returns && c.returns.doubtful) || 0);
   if (t.status !== "done") return null;
   const cause = t.commonCause ? [tr("Causa común de sus devoluciones"), t.commonCause.text] : null;
   if (!c) return null;
@@ -328,6 +329,7 @@ function closingChecks(t) {
     ...Object.entries((c.variants && c.variants.minor) || {}).map(([id, why]) => [tr("Fallo leve pendiente: {id}", { id }), why]),
     c.returns ? [tr("Frases de devoluciones"), tr("{n} pasadas; {known} con fallo conocido", { n: c.returns.cases, known: Object.keys(c.returns.known || {}).length })] : null,
     ...Object.entries((c.returns && c.returns.known) || {}),
+    doubtful ? [tr("Respuestas dudosas"), tr("{n} aprobadas en segunda lectura; la sesión las lee antes de cerrar", { n: doubtful })] : null,
     c.noChat ? [tr("Chat no probado"), c.noChat] : null,
     cause,
   ].filter(Boolean);

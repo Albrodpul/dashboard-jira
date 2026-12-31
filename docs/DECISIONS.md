@@ -485,3 +485,4 @@ Zero failures among more than a thousand answers of a language model meant that 
 - Only for invented phrases, only if the phrase failed a single time, and with its reason in `minorFailures`. It stays visible on the card.
 - Phrases the reviewer returned get no such allowance.
 - The board cannot tell minor from serious: saving wrongly, inventing data or ignoring an allergy must be stopped by the session, which is why the reason is mandatory and shown.
+- The chat judge now reads twice more before failing an answer. The ones it then accepts are counted on the card (`doubtful`), because a second reading has also forgiven real faults; it is shown, not required, to keep the checks light.

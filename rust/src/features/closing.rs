@@ -233,6 +233,11 @@ fn total_runs(report: &Value) -> i64 {
     scored(report).iter().map(|c| c.get("runs").and_then(Value::as_i64).unwrap_or(0)).sum()
 }
 
+/// Answers the judge first rejected and accepted on a second reading: they pass, but a person has to read them.
+fn doubtful(report: &Value) -> usize {
+    scored(report).iter().filter_map(|c| c.get("doubtful").and_then(Value::as_array)).map(Vec::len).sum()
+}
+
 fn failed_once(c: &Value) -> bool {
     let n = |k: &str| c.get(k).and_then(Value::as_i64).unwrap_or(0);
     n("runs") >= 3 && n("passed") == n("runs") - 1
@@ -273,7 +278,7 @@ fn check_variants(report: &Value, input: &Value, key: &str, chat: &Chat, since: 
     if !failed.is_empty() {
         wrong.push(format!("«variants»: no pasan siempre {}", failed.join(", ")));
     }
-    if wrong.is_empty() { Ok(json!({ "phrases": phrases.len(), "languages": langs.len(), "runs": report.get("runs").cloned().unwrap_or(Value::Null), "minor": minor })) } else { Err(wrong) }
+    if wrong.is_empty() { Ok(json!({ "phrases": phrases.len(), "languages": langs.len(), "runs": report.get("runs").cloned().unwrap_or(Value::Null), "minor": minor, "doubtful": doubtful(report) })) } else { Err(wrong) }
 }
 
 fn check_returns(report: &Value, input: &Value, key: &str, since: i64) -> Result<Value, Vec<String>> {
@@ -301,7 +306,7 @@ fn check_returns(report: &Value, input: &Value, key: &str, since: i64) -> Result
             known.insert(id, Value::from(cut(&why)));
         }
     }
-    if wrong.is_empty() { Ok(json!({ "cases": cases.len(), "known": known })) } else { Err(wrong) }
+    if wrong.is_empty() { Ok(json!({ "cases": cases.len(), "known": known, "doubtful": doubtful(report) })) } else { Err(wrong) }
 }
 
 fn check_places(input: &Value, min: usize) -> Result<Vec<Value>, Vec<String>> {
@@ -535,6 +540,17 @@ mod tests {
         assert!(ok(&twice, &why, &chat, 9000).is_err());
         let bank = report("donatella-returns", json!([phrase("chat-9-x", "es", 2)]));
         assert!(check_returns(&bank, &json!({ "minorFailures": { "chat-9-x": "it said the date twice in one of the answers" } }), "CHAT-1", since).is_err());
+    }
+
+    #[test]
+    fn answers_accepted_on_a_second_reading_are_counted_for_the_card() {
+        let mut a = phrase("a", "es", 3);
+        a["doubtful"] = json!(["it may be missing the date", "the time is odd"]);
+        let r = report("donatella-variants", json!([a, phrase("b", "en", 3)]));
+        let seen = check_variants(&r, &json!({}), "CHAT-1", &chat_rules().chat.unwrap(), since(&task("CHAT-1")), 6).unwrap();
+        assert_eq!(seen["doubtful"], 2);
+        let bank = check_returns(&report("donatella-returns", json!([phrase("chat-9-x", "es", 3)])), &json!({}), "CHAT-1", since(&task("CHAT-1"))).unwrap();
+        assert_eq!(bank["doubtful"], 0);
     }
 
     #[test]
