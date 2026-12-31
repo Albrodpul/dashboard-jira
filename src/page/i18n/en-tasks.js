@@ -257,6 +257,7 @@ export default {
   "Aceptadas a la primera": "Accepted first time",
   "De las tareas que {reviewer} miró por primera vez cada semana, cuántas aceptó sin devolverlas. Arriba, por proyecto de Jira; debajo, por sesión.": "Of the tasks {reviewer} looked at for the first time each week, how many were accepted without being returned. Jira projects first, then sessions.",
   "Las comprobaciones de cierre se exigen desde el {date}.": "Closing checks are required since {date}.",
+  "Fallo leve pendiente: {id}": "Minor failure to fix: {id}",
   "Comprobado antes de cerrar: {n} sitios o estados": "Checked before closing: {n} places or states",
   "Cerrada sin comprobaciones: {why}": "Closed without checks: {why}",
   "Cómo se buscaron los parecidos": "How similar ones were searched",

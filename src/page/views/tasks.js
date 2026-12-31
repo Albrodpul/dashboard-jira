@@ -325,6 +325,7 @@ function closingChecks(t) {
     [tr("Al reabrir lo guardado"), c.reopened],
     [tr("Pasos posteriores"), c.after],
     c.variants ? [tr("Variantes en el chat"), tr("{n} frases en {langs} idiomas, {runs} veces cada una", { n: c.variants.phrases, langs: c.variants.languages, runs: c.variants.runs })] : null,
+    ...Object.entries((c.variants && c.variants.minor) || {}).map(([id, why]) => [tr("Fallo leve pendiente: {id}", { id }), why]),
     c.returns ? [tr("Frases de devoluciones"), tr("{n} pasadas; {known} con fallo conocido", { n: c.returns.cases, known: Object.keys(c.returns.known || {}).length })] : null,
     ...Object.entries((c.returns && c.returns.known) || {}),
     c.noChat ? [tr("Chat no probado"), c.noChat] : null,

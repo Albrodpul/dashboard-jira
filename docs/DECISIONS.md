@@ -476,3 +476,12 @@ The first night with the closing checks, fifteen sessions rechecked at the same 
 ## A server left on is not work in progress (2026-12-31)
 
 The night deployment would never have gone out: a tester had started the local site and API in the background, and two hours after its session finished the board still counted it as busy, with two helpers running. Shells whose command only starts a server (`is_server`) no longer keep a helper alive, and a session whose background shells are all servers has `onlyServers`, which the night check ignores. `background` itself stays true, because putting that session to sleep would take the servers with it.
+
+## One rare, minor chat failure no longer repeats everything (2026-12-31)
+
+Zero failures among more than a thousand answers of a language model meant that one odd wording forced another forty-minute round. The owner asked for lighter checks and accepted, in answer to a proposal, that a rare and minor failure is written down and fixed in the next batch.
+
+- `closing.chat.runsPerMinor` (300): one tolerated failure for every that many runs, counting both reports. Without the key none is tolerated.
+- Only for invented phrases, only if the phrase failed a single time, and with its reason in `minorFailures`. It stays visible on the card.
+- Phrases the reviewer returned get no such allowance.
+- The board cannot tell minor from serious: saving wrongly, inventing data or ignoring an allergy must be stopped by the session, which is why the reason is mandatory and shown.

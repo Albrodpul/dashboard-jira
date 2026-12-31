@@ -17,6 +17,8 @@ pub struct Chat {
     pub variants: usize,
     pub runs: i64,
     pub languages: Vec<String>,
+    /// One rare, minor failure is tolerated for every this many runs of both reports; 0 tolerates none.
+    pub runs_per_minor: i64,
 }
 
 pub struct Rules {
@@ -58,6 +60,7 @@ fn rules_from(c: &Value) -> Rules {
             variants: number(x.get("variants"), 20) as usize,
             runs: number(x.get("runs"), 3),
             languages: strings(x.get("languages")),
+            runs_per_minor: number(x.get("runsPerMinor"), 0),
         }),
         deep: c.get("deepAreas").filter(|x| x.is_array()).map(|x| Deep { areas: strings(Some(x)), short_places: number(c.get("shortPlaces"), 1) as usize }),
         at_once: number(c.get("atOnce"), 0) as usize,
@@ -226,7 +229,16 @@ fn passed_all(c: &Value) -> bool {
     n("runs") > 0 && n("passed") >= n("runs")
 }
 
-fn check_variants(report: &Value, key: &str, chat: &Chat, since: i64) -> Result<Value, Vec<String>> {
+fn total_runs(report: &Value) -> i64 {
+    scored(report).iter().map(|c| c.get("runs").and_then(Value::as_i64).unwrap_or(0)).sum()
+}
+
+fn failed_once(c: &Value) -> bool {
+    let n = |k: &str| c.get(k).and_then(Value::as_i64).unwrap_or(0);
+    n("runs") >= 3 && n("passed") == n("runs") - 1
+}
+
+fn check_variants(report: &Value, input: &Value, key: &str, chat: &Chat, since: i64, runs: i64) -> Result<Value, Vec<String>> {
     let mut wrong = Vec::new();
     if text(report.get("kind")) != "donatella-variants" || text(report.get("task")) != key {
         wrong.push(format!("«variants»: ese informe no es el de las variantes de {key}"));
@@ -247,11 +259,21 @@ fn check_variants(report: &Value, key: &str, chat: &Chat, since: i64) -> Result<
     if cases.iter().any(|c| c.get("runs").and_then(Value::as_i64).unwrap_or(0) < chat.runs) {
         wrong.push(format!("«variants»: cada frase se prueba al menos {} veces", chat.runs));
     }
-    let failed: Vec<String> = cases.iter().filter(|c| !passed_all(c)).map(|c| text(c.get("id"))).collect();
+    let mut minor = serde_json::Map::new();
+    let mut failed: Vec<String> = Vec::new();
+    for c in cases.iter().filter(|c| !passed_all(c)) {
+        let id = text(c.get("id"));
+        let why = text(input.get("minorFailures").and_then(|m| m.get(id.as_str())));
+        if failed_once(c) && why.chars().count() >= MIN_TEXT { minor.insert(id, Value::from(cut(&why))); } else { failed.push(id); }
+    }
+    let allowed = if chat.runs_per_minor > 0 { runs / chat.runs_per_minor } else { 0 };
+    if minor.len() as i64 > allowed {
+        wrong.push(format!("«minorFailures»: con {runs} pruebas se admiten {allowed} fallos raros y leves, y hay {}", minor.len()));
+    }
     if !failed.is_empty() {
         wrong.push(format!("«variants»: no pasan siempre {}", failed.join(", ")));
     }
-    if wrong.is_empty() { Ok(json!({ "phrases": phrases.len(), "languages": langs.len(), "runs": report.get("runs").cloned().unwrap_or(Value::Null) })) } else { Err(wrong) }
+    if wrong.is_empty() { Ok(json!({ "phrases": phrases.len(), "languages": langs.len(), "runs": report.get("runs").cloned().unwrap_or(Value::Null), "minor": minor })) } else { Err(wrong) }
 }
 
 fn check_returns(report: &Value, input: &Value, key: &str, since: i64) -> Result<Value, Vec<String>> {
@@ -339,14 +361,15 @@ pub fn evaluate(input: &Value, t: &Value, rules: &Rules, base: &Path, ran: &dyn 
             if !chat.agent.is_empty() && has_subagents(t) && !ran(&chat.agent) {
                 wrong.push(format!("no consta que el agente «{}», distinto del que la programó, haya inventado las variantes de {key}", chat.agent));
             }
+            let returns = read_report(input, "returns", base);
             match read_report(input, "variants", base) {
-                Ok(r) => match check_variants(&r, &key, chat, since) {
+                Ok(r) => match check_variants(&r, input, &key, chat, since, total_runs(&r) + returns.as_ref().map_or(0, total_runs)) {
                     Ok(v) => out["variants"] = v,
                     Err(e) => wrong.extend(e),
                 },
                 Err(e) => wrong.push(e),
             }
-            match read_report(input, "returns", base) {
+            match returns {
                 Ok(r) => match check_returns(&r, input, &key, since) {
                     Ok(v) => out["returns"] = v,
                     Err(e) => wrong.extend(e),
@@ -494,6 +517,24 @@ mod tests {
         let mut look = places();
         look["noChat"] = json!("only the colour of a button changes");
         assert!(evaluate(&look, &task("CHAT-1"), &chat_rules(), &dir, &|a| a == "reviewer").is_ok());
+    }
+
+    #[test]
+    fn one_rare_minor_failure_is_tolerated_but_never_in_what_the_reviewer_returned() {
+        let mut chat = chat_rules().chat.unwrap();
+        let since = since(&task("CHAT-1"));
+        let why = json!({ "minorFailures": { "a": "it said the date twice in one of the answers" } });
+        let once = report("donatella-variants", json!([phrase("a", "es", 2), phrase("b", "en", 3)]));
+        let twice = report("donatella-variants", json!([phrase("a", "es", 1), phrase("b", "en", 3)]));
+        let ok = |r: &Value, i: &Value, c: &Chat, runs: i64| check_variants(r, i, "CHAT-1", c, since, runs);
+        assert!(ok(&once, &why, &chat, 9000).is_err());
+        chat.runs_per_minor = 300;
+        assert_eq!(ok(&once, &why, &chat, 300).unwrap()["minor"]["a"], why["minorFailures"]["a"]);
+        assert!(ok(&once, &why, &chat, 299).is_err());
+        assert!(ok(&once, &json!({}), &chat, 300).is_err());
+        assert!(ok(&twice, &why, &chat, 9000).is_err());
+        let bank = report("donatella-returns", json!([phrase("chat-9-x", "es", 2)]));
+        assert!(check_returns(&bank, &json!({ "minorFailures": { "chat-9-x": "it said the date twice in one of the answers" } }), "CHAT-1", since).is_err());
     }
 
     #[test]
