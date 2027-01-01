@@ -445,7 +445,9 @@ pub fn in_progress(d: &Doc, areas: &[Value], live: Option<&[Value]>, now_ms: i64
 
 fn session_busy(s: &Value, now_ms: i64) -> bool {
     let field = |k: &str| s.get(k).and_then(Value::as_str).unwrap_or("");
-    field("status") != "idle"
+    // Sessions of other agents have no status, only what their screen shows.
+    let state = if field("status").is_empty() { field("activity") } else { field("status") };
+    state != "idle"
         || (truthy(s.get("background")) && !truthy(s.get("onlyServers")))
         || truthy(s.get("subagents"))
         || crate::core::time::parse(field("statusSince")).is_some_and(|t| now_ms - t < QUIET_MS)
@@ -595,6 +597,17 @@ mod tests {
         assert!(any_session_busy(&areas, Some(&[s("c1", "idle", "2026-12-31T18:20:00Z")]), now));
         assert!(!any_session_busy(&areas, Some(&[s("c1", "idle", old), s("board", "busy", old)]), now));
         assert!(any_session_busy(&areas, None, now));
+    }
+
+    #[test]
+    fn a_session_of_another_agent_is_busy_by_what_its_screen_shows_because_it_has_no_status() {
+        let now = crate::core::time::parse("2027-01-01T02:00:00Z").unwrap();
+        let areas = [json!({ "id": "other", "name": "Otra", "conversation": "c1" })];
+        let s = |activity: Value| json!({ "conversation": "c1", "status": null, "statusSince": null, "background": false, "subagents": 0, "activity": activity });
+        for (activity, going) in [(json!("idle"), false), (json!("busy"), true), (json!("waiting"), true), (Value::Null, true)] {
+            assert_eq!(any_session_busy(&areas, Some(&[s(activity.clone())]), now), going, "{activity}");
+            assert_eq!(!in_progress(&Doc::new(), &areas, Some(&[s(activity.clone())]), now).is_empty(), going, "{activity}");
+        }
     }
 
     #[test]
