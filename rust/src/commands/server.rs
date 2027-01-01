@@ -105,6 +105,12 @@ pub fn overtime(args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+pub fn transcribe(args: &Args) -> Result<i32, String> {
+    let file = args.a().ok_or("Uso: board.js transcribe <audio>: escribe lo que se dice en un audio, sin salir de este ordenador")?;
+    println!("{}", crate::features::voice::transcribe_any(std::path::Path::new(file))?);
+    Ok(0)
+}
+
 pub fn push_test(_args: &Args) -> Result<i32, String> {
     let n = crate::server::push::send_push("test", true, None);
     println!("aviso de prueba enviado a {n} de {} dispositivo(s)", crate::server::push::subscriptions().len());

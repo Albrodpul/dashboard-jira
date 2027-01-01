@@ -163,6 +163,25 @@ fn attachment(token: &str, m: &Value) -> Option<Result<PathBuf, String>> {
     Some(download(token, &id, &name))
 }
 
+const HEARD: &str = "[nota de voz transcrita por el tablero: alguna palabra puede estar mal; si algo no cuadra, pregúntaselo]";
+
+/// A voice note says what the owner would have typed. Any other audio is a file, which may also carry speech.
+fn is_voice(m: &Value) -> bool {
+    truthy(m.get("voice"))
+}
+
+fn is_sound(m: &Value) -> bool {
+    truthy(m.get("audio")) || truthy(m.get("video_note")) || m.get("document").and_then(|d| d.get("mime_type")).and_then(Value::as_str).is_some_and(|t| t.starts_with("audio/"))
+}
+
+fn join_lines(parts: &[&str]) -> String {
+    parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("\n")
+}
+
+fn understood(heard: &str) -> String {
+    if heard.is_empty() { String::new() } else { format!("\nHe entendido: «{}»", cut(heard, 3500)) }
+}
+
 fn area_named(id: &str) -> String {
     let areas = crate::server::state::state().get("areas").and_then(Value::as_array).cloned().unwrap_or_default();
     areas.iter().find(|a| a.get("id").and_then(Value::as_str) == Some(id)).and_then(|a| a.get("name").and_then(Value::as_str)).unwrap_or(id).to_string()
@@ -195,9 +214,38 @@ pub fn handle(token: &str, update: &Value) {
     if text == "/start" {
         return;
     }
+    let mut plain = text.clone();
+    let mut heard = String::new();
     if let Some(file) = attachment(token, m) {
         match file {
-            Ok(p) => text = format!("{text}\n[fichero adjunto, guardado en {}]", p.display()).trim().to_string(),
+            Ok(p) if is_voice(m) => {
+                let _ = call(token, "sendChatAction", &json!({ "chat_id": chat, "action": "typing" }), 10);
+                match crate::features::voice::transcribe_any(&p) {
+                    Ok(t) if !t.is_empty() => {
+                        let _ = std::fs::remove_file(&p);
+                        plain = join_lines(&[&text, &t]);
+                        text = join_lines(&[&plain, HEARD]);
+                        heard = t;
+                    }
+                    Ok(_) => {
+                        let _ = std::fs::remove_file(&p);
+                        reply(token, chat, message_id, "No he oído ninguna voz en el audio, así que no se lo he pasado a nadie. Mándalo otra vez o escríbemelo.");
+                        return;
+                    }
+                    Err(e) => {
+                        crate::features::mailman::log_line(&format!("telegram: nota de voz sin transcribir ({}): {}", p.display(), cut(&e, 200)));
+                        reply(token, chat, message_id, &format!("No he podido entender el audio ({e}), así que no se lo he pasado a nadie. Escríbemelo, por favor."));
+                        return;
+                    }
+                }
+            }
+            Ok(p) => {
+                let said = if is_sound(m) { crate::features::voice::transcribe_any(&p).unwrap_or_default() } else { String::new() };
+                let path = format!("[fichero adjunto, guardado en {}]", p.display());
+                let said = if said.is_empty() { said } else { format!("[lo que se oye en él, transcrito por el tablero: «{said}»]") };
+                text = join_lines(&[&text, &path, &said]);
+                plain = text.clone();
+            }
             Err(e) => {
                 reply(token, chat, message_id, &format!("No he podido bajar el fichero: {e}"));
                 return;
@@ -209,26 +257,26 @@ pub fn handle(token: &str, update: &Value) {
     }
     let target = m.get("reply_to_message").and_then(|r| r.get("message_id")).and_then(Value::as_i64).and_then(target_of_message);
     if let Some(short) = target.as_ref().and_then(|t| t.get("ask")).and_then(Value::as_str)
-        && crate::features::telegram_buttons::answer_reply(&crate::features::telegram_buttons::Ports::live(token), short, &text)
+        && crate::features::telegram_buttons::answer_reply(&crate::features::telegram_buttons::Ports::live(token), short, &plain)
     {
-        reply(token, chat, message_id, "Respondido.");
+        reply(token, chat, message_id, &format!("Respondido.{}", understood(&heard)));
         return;
     }
     match target.as_ref().and_then(|t| t.get("area")).and_then(Value::as_str) {
         Some(area) => {
             let area_value = json!({ "id": area, "project": target.as_ref().and_then(|t| t.get("project")).cloned().unwrap_or(Value::Null) });
             crate::commands::relay::add(&area_value, &text, "telegram");
-            reply(token, chat, message_id, &format!("Pasado a «{}».", area_named(area)));
+            reply(token, chat, message_id, &format!("Pasado a «{}».{}", area_named(area), understood(&heard)));
         }
         None if target.as_ref().and_then(|t| t.get("role")).and_then(Value::as_str).is_some_and(|r| r != "orchestrator") => {
             let role = target.as_ref().and_then(|t| t.get("role")).and_then(Value::as_str).unwrap_or("").to_string();
             crate::commands::relay::add_for_role(&role, &format!("Tablero: mensaje de {} por Telegram, respondiendo a un mensaje de esta sesión (contéstale con board.js tg).\n{text}", *crate::commands::args::ME));
-            reply(token, chat, message_id, "Pasado a la sesión que te escribió.");
+            reply(token, chat, message_id, &format!("Pasado a la sesión que te escribió.{}", understood(&heard)));
         }
         None => {
             let quoted = m.get("reply_to_message").and_then(|r| r.get("text").or(r.get("caption"))).and_then(Value::as_str).map(|q| format!(" (respondiendo a tu mensaje «{}»)", cut(q, 300))).unwrap_or_default();
             let _ = call(token, "sendChatAction", &json!({ "chat_id": chat, "action": "typing" }), 10);
-            reply(token, chat, message_id, "Recibido, lo miro y te digo.");
+            reply(token, chat, message_id, &format!("Recibido, lo miro y te digo.{}", understood(&heard)));
             crate::commands::relay::add_for_role("orchestrator", &format!("Tablero: mensaje de {} por Telegram{quoted}. Contéstale por Telegram con board.js tg; si es para otra sesión, pásaselo con board.js send.\n{text}", *crate::commands::args::ME));
         }
     }
@@ -284,4 +332,28 @@ pub fn mirror_push(kind: &str, text: &str) {
     std::thread::spawn(move || {
         let _ = send(&text, None, &target);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_voice_note_is_told_apart_from_an_audio_file_and_from_any_other_file() {
+        assert!(is_voice(&json!({ "voice": { "file_id": "a" } })));
+        for m in [json!({ "audio": { "file_id": "a" } }), json!({ "video_note": { "file_id": "a" } }), json!({ "document": { "mime_type": "audio/mpeg" } })] {
+            assert!(is_sound(&m) && !is_voice(&m), "{m}");
+        }
+        for m in [json!({ "document": { "mime_type": "application/pdf" } }), json!({ "photo": [{}] }), json!({ "text": "hola" })] {
+            assert!(!is_sound(&m) && !is_voice(&m), "{m}");
+        }
+    }
+
+    #[test]
+    fn the_owner_is_told_what_was_understood_only_for_a_voice_note() {
+        assert_eq!(understood(""), "");
+        assert_eq!(understood("no subas nada"), "\nHe entendido: «no subas nada»");
+        assert!(understood(&"a".repeat(9000)).chars().count() < 4000);
+        assert_eq!(join_lines(&["", "no subas nada", HEARD]), format!("no subas nada\n{HEARD}"));
+    }
 }

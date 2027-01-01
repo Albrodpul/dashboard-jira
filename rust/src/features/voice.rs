@@ -18,19 +18,57 @@ const MAX_BYTES: usize = 15 * 1024 * 1024;
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^voice-\d{17}$").unwrap());
 static RECENT: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+static STAMP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\[[\d:.]+ --> [\d:.]+\]").unwrap());
+const TRANSCRIBE_MS: u64 = 10 * 60_000;
+
+fn setting(key: &str) -> Option<String> {
+    crate::core::config::voice().get(key).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 pub fn voice_available() -> bool {
     WHISPER_BIN.exists() && WHISPER_MODEL.exists()
 }
 
+/// Without the stamps and in one line. The stamps are asked for on purpose: with `-nt` Whisper moves in blind 30-second
+/// steps and drops the sentences that cross them.
+fn clean(out: &str) -> String {
+    STAMP.replace_all(out, " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What is said in an audio file of any format. Empty when nobody speaks.
+pub fn transcribe_any(file: &std::path::Path) -> Result<String, String> {
+    if !voice_available() {
+        return Err("Whisper no está instalado en este ordenador".into());
+    }
+    std::fs::create_dir_all(&*VOICE_DIR).map_err(|e| e.to_string())?;
+    let wav = VOICE_DIR.join(format!("in-{}-{}.wav", now_ms(), std::process::id()));
+    let mut cmd = crate::core::platform::cmd(setting("ffmpeg").unwrap_or_else(|| "ffmpeg".into()));
+    cmd.args(["-v", "error", "-y", "-i"]).arg(file).args(["-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le"]).arg(&wav);
+    let converted = crate::features::devservers::run_with_timeout(&mut cmd, None, 120_000);
+    let text = match converted {
+        Ok(o) if o.status.success() => transcribe(&wav),
+        Ok(_) => Err("el fichero no es un audio que se pueda leer".into()),
+        Err(e) => Err(format!("no se pudo abrir el audio: {e}")),
+    };
+    let _ = std::fs::remove_file(&wav);
+    text
+}
+
 fn transcribe(file: &std::path::Path) -> Result<String, String> {
-    let language = crate::core::config::voice().get("language").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("es").to_string();
+    let language = setting("language").unwrap_or_else(|| "es".into());
     let mut cmd = crate::core::platform::cmd(&*WHISPER_BIN);
-    cmd.arg("-m").arg(&*WHISPER_MODEL).arg("-f").arg(file).args(["-l", &language, "-nt", "-np", "-t", "6"]);
-    let out = crate::features::devservers::run_with_timeout(&mut cmd, None, 120000).map_err(|_| "no se pudo transcribir la nota".to_string())?;
+    cmd.arg("-m").arg(&*WHISPER_MODEL).arg("-f").arg(file).args(["-l", &language, "-np", "-t", "6"]);
+    if let Some(vad) = setting("vadModel").filter(|p| std::path::Path::new(p).exists()) {
+        cmd.args(["--vad", "-vm", &vad]);
+    }
+    if let Some(prompt) = setting("prompt") {
+        cmd.args(["--prompt", &prompt]);
+    }
+    let out = crate::features::devservers::run_with_timeout(&mut cmd, None, TRANSCRIBE_MS).map_err(|_| "no se pudo transcribir la nota".to_string())?;
     if !out.status.success() || out.stdout.len() > 1024 * 1024 {
         return Err("no se pudo transcribir la nota".into());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).split_whitespace().collect::<Vec<_>>().join(" "))
+    Ok(clean(&String::from_utf8_lossy(&out.stdout)))
 }
 
 pub fn handle_voice(req: &Req, create_message: PostHandler) -> Result<Res, String> {
@@ -85,6 +123,18 @@ pub fn serve_voice(url: &str) -> Res {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_time_stamps_of_the_transcript_are_removed_and_a_silent_note_is_empty() {
+        assert_eq!(clean("\n[00:00:00.000 --> 00:00:04.600]   Hola, buenos días.\n[00:00:04.600 --> 00:00:08.820]   Quedamos a las [10:30].\n"), "Hola, buenos días. Quedamos a las [10:30].");
+        assert_eq!(clean("\n\n"), "");
+    }
+
+    #[test]
+    fn a_computer_without_whisper_says_so_instead_of_handing_over_an_empty_text() {
+        let _g = crate::testkit::fresh();
+        assert!(transcribe_any(std::path::Path::new("/nowhere.oga")).unwrap_err().contains("Whisper no está instalado"));
+    }
 
     #[test]
     fn only_saved_notes_with_a_valid_id_are_served() {
