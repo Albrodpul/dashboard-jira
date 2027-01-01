@@ -148,10 +148,26 @@ pub fn tg(args: &Args) -> Result<i32, String> {
     } else {
         return Err("Solo una sesión registrada en el tablero puede escribir a Alberto por Telegram.".into());
     };
+    if let Some(project) = target.get("project").and_then(Value::as_str).filter(|p| crate::features::telegram::muted(p)) {
+        return Err(format!("El proyecto «{project}» no avisa a {} por Telegram, por orden suya: no se ha enviado nada. Lo que necesite de él se queda en la sesión y en el tablero.", *crate::commands::args::ME));
+    }
     let text_out = format!("{prefix}{message}").trim().to_string();
     let path = file.map(std::path::PathBuf::from);
     let sent = crate::features::telegram::send(&text_out, path.as_deref(), &target)?;
     println!("Enviado a Alberto por Telegram ({} mensaje(s)). Si responde a él, le llega a {}.", sent.len(), if target.get("area").is_some() { "esa sesión" } else { "esta sesión" });
+    Ok(0)
+}
+
+pub fn telegram(args: &Args) -> Result<i32, String> {
+    let usage = "Uso: board.js telegram <proyecto> on|off (off: nada de ese proyecto llega por Telegram, ni avisos ni preguntas ni permisos)";
+    let id = args.a().ok_or(usage)?;
+    let on = match args.b() { Some("on") => true, Some("off") => false, _ => return Err(usage.into()) };
+    crate::commands::caller::only_from("telegram", &["orchestrator", "board"], None)?;
+    if !crate::core::config::projects().iter().any(|p| p.id == id) {
+        return Err(format!("No hay ningún proyecto «{id}»."));
+    }
+    let list = crate::features::telegram::set_muted(id, !on);
+    println!("«{id}»: {}. Sin Telegram: {}", if on { "vuelve a avisar por Telegram" } else { "ya no avisa por Telegram" }, if list.is_empty() { "ninguno".into() } else { list.join(", ") });
     Ok(0)
 }
 

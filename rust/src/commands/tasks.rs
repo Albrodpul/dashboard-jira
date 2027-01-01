@@ -223,7 +223,7 @@ pub fn add(args: &Args) -> Result<i32, String> {
                     out.push(format!("{key}: el tablero no la había enviado; va sola a la sesión propuesta ({area}) por la regla de devueltas de {}", *ME));
                 }
             }
-            if task.get("status").and_then(Value::as_str) == Some("pending") {
+            if task.get("status").and_then(Value::as_str) == Some("pending") && !crate::features::telegram::muted_in(d, &crate::core::projects::project_of(&Value::Object(task.clone()))) {
                 pending += 1;
             }
             map_mut(d, "tasks").insert(key, Value::Object(task));
@@ -845,12 +845,17 @@ fn session_notice(args: &Args) -> Result<i32, String> {
         "comment" => "propone un comentario para Jira",
         _ => "undefined",
     };
-    let ok: Vec<String> = keys.iter().filter(|k| !errors.iter().any(|e| e.starts_with(k.as_str()))).cloned().collect();
+    let d = load();
+    let ok: Vec<String> = keys
+        .iter()
+        .filter(|k| !errors.iter().any(|e| e.starts_with(k.as_str())))
+        .filter(|k| !task_of(&d, k).is_some_and(|t| crate::features::telegram::muted_in(&d, &crate::core::projects::project_of(t))))
+        .cloned()
+        .collect();
     if cmd != "done" && !ok.is_empty() {
         send_push("sessions", true, Some(&format!("{} {what}", ok.join(", "))));
     }
     if !ok.is_empty() && crate::features::telegram::token().is_some() && crate::features::telegram::owner().is_some() {
-        let d = load();
         let area = ok.iter().find_map(|k| task_of(&d, k).and_then(|t| t.get("area")).and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
         let titles: Vec<String> = ok.iter().map(|k| format!("{k} «{}»", task_of(&d, k).map(|t| text(t.get("summary").or(t.get("title")))).unwrap_or_default())).collect();
         let how = match cmd.as_str() { "done" => "ha terminado", "partial" => "se ha quedado a medias en", "question" => "tiene una pregunta sobre", _ => "propone un comentario de Jira para" };

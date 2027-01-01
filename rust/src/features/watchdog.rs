@@ -271,7 +271,9 @@ pub fn tick() {
     let fresh = apply(&found);
     for f in fresh {
         let title = js_text(f.get("title"));
-        crate::server::push::send_push("watchdog", true, Some(&title));
+        if !f.get("conversation").and_then(Value::as_str).is_some_and(crate::features::telegram::muted_conversation) {
+            crate::server::push::send_push("watchdog", true, Some(&title));
+        }
         crate::features::mailman::notify_role("board", &board_notice(&f));
     }
 }

@@ -526,7 +526,7 @@ pub fn tick() {
     if owner().is_none() {
         return;
     }
-    let items = current_items();
+    let items: Vec<Item> = current_items().into_iter().filter(|i| !crate::features::telegram::muted_conversation(&i.conversation)).collect();
     sync(&Ports::live(&token), &items, crate::core::hours::resting(None));
 }
 

@@ -1235,7 +1235,9 @@ fn fail(job: &Value, ids: &[String], error: &str, soft: bool, name: Option<&str>
     if !soft && attempts >= MAX_ATTEMPTS {
         let keys: Vec<&str> = ids.iter().map(|x| x.split('|').next().unwrap_or("")).collect();
         let to = name.filter(|n| !n.is_empty()).map(|n| format!(" a {n}")).unwrap_or_default();
-        (env().push)(&format!("No se pudo entregar {}{to}: {error}", keys.join(", ")));
+        if !job.get("area").and_then(Value::as_str).is_some_and(crate::features::telegram::muted_area) {
+            (env().push)(&format!("No se pudo entregar {}{to}: {error}", keys.join(", ")));
+        }
     }
 }
 

@@ -318,6 +318,40 @@ pub fn start() {
     });
 }
 
+const MUTED: &str = "telegramMutedProjects";
+
+/// A project whose owner asked to hear nothing of it on Telegram: no notices, questions, permissions or links.
+pub fn muted(project: &str) -> bool {
+    muted_in(&load(), project)
+}
+
+pub fn muted_in(d: &crate::core::data::Doc, project: &str) -> bool {
+    d.get("config").and_then(|c| c.get(MUTED)).and_then(Value::as_array).is_some_and(|a| a.iter().any(|p| p.as_str() == Some(project)))
+}
+
+pub fn muted_area(area: &str) -> bool {
+    crate::core::projects::area_project(Some(area), None).is_some_and(|p| muted(&p))
+}
+
+pub fn muted_conversation(conversation: &str) -> bool {
+    match crate::sessions::permissions::area_of(conversation) {
+        Some(a) => a.get("id").and_then(Value::as_str).is_some_and(muted_area),
+        None => crate::core::projects::project_of_conversation(conversation).is_some_and(|p| muted(&p.id)),
+    }
+}
+
+pub fn set_muted(project: &str, on: bool) -> Vec<String> {
+    mutate(|d| {
+        let c = d.entry("config").or_insert_with(|| json!({}));
+        let mut list: Vec<String> = c.get(MUTED).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).filter(|p| *p != project).map(str::to_string).collect()).unwrap_or_default();
+        if on {
+            list.push(project.to_string());
+        }
+        c[MUTED] = json!(list);
+        list
+    })
+}
+
 /// Mirrors a board push to Telegram as plain text, for the kinds worth reading on the phone.
 pub fn covers(kind: &str) -> bool {
     kind != "test" && token().is_some() && owner().is_some()
@@ -337,6 +371,17 @@ pub fn mirror_push(kind: &str, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn muting_a_project_leaves_the_others_as_they_were_and_can_be_undone() {
+        let _g = crate::testkit::fresh();
+        assert!(!muted("blog") && !muted("shop"));
+        set_muted("blog", true);
+        assert_eq!(set_muted("blog", true), ["blog"]);
+        assert!(muted("blog") && !muted("shop"));
+        assert!(set_muted("blog", false).is_empty());
+        assert!(!muted("blog"));
+    }
 
     #[test]
     fn a_voice_note_is_told_apart_from_an_audio_file_and_from_any_other_file() {

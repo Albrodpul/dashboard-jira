@@ -270,7 +270,7 @@ impl DayFacts {
 }
 
 pub fn day_facts(d: &Doc, since: i64) -> DayFacts {
-    let tasks: Vec<&Value> = d.get("tasks").and_then(Value::as_object).map(|o| o.values().collect()).unwrap_or_default();
+    let tasks: Vec<&Value> = d.get("tasks").and_then(Value::as_object).map(|o| o.values().filter(|t| !crate::features::telegram::muted_in(d, &crate::core::projects::project_of(t))).collect()).unwrap_or_default();
     let title = |x: &Value| cut_text(x.get("title").and_then(Value::as_str).unwrap_or(""), 140);
     let auto = |x: &&&Value| matches!(x.get("approvedVia").and_then(Value::as_str), Some("yolo" | "vacation"));
     let sent: Vec<String> = tasks.iter().filter(auto).filter(|x| after(x.get("sentAt"), since)).map(|x| title(x)).collect();
