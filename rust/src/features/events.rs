@@ -14,6 +14,8 @@ use crate::features::telegram_buttons::Item;
 const KEEP: usize = 200;
 const KEEP_SEEN: usize = 1000;
 const TEXT: usize = 3000;
+/// A closing message says what it needs at the very end, so it is kept whole unless it is enormous.
+const TURN_TEXT: usize = 30_000;
 const TAIL: u64 = 512 * 1024;
 
 static FILE: LazyLock<PathBuf> = LazyLock::new(|| DATA_DIR.join("events.json"));
@@ -82,7 +84,7 @@ fn of_sessions(live: &[Value], project: &str, turn: &dyn Fn(&str) -> Option<(Str
             let conversation = text(s.get("conversation"));
             let (id, at, said) = turn(&conversation)?;
             let working = truthy(s.get("background")) && !truthy(s.get("onlyServers"));
-            Some(Draft { key: format!("turn:{id}"), at: Some(at), body: json!({ "type": "turn", "session": s["name"], "conversation": conversation, "text": cut(&said, TEXT), "background": working }) })
+            Some(Draft { key: format!("turn:{id}"), at: Some(at), body: json!({ "type": "turn", "session": s["name"], "conversation": conversation, "text": cut(&said, TURN_TEXT), "background": working }) })
         })
         .collect()
 }
@@ -221,6 +223,8 @@ mod tests {
         let live = |status: &str| vec![json!({ "name": "S", "conversation": "c", "project": "blog", "status": status, "background": true }), json!({ "name": "W", "conversation": "w", "project": "web", "status": "idle" })];
         let turn = |_: &str| Some(("a".to_string(), at(10), "Necesito la foto".to_string()));
         assert!(of_sessions(&live("busy"), "blog", &turn).is_empty());
+        let long = |_: &str| Some(("z".to_string(), at(10), format!("{}Necesito la foto", "a ".repeat(6000))));
+        assert!(of_sessions(&live("idle"), "blog", &long)[0].body["text"].as_str().unwrap().ends_with("Necesito la foto"));
         let mut store = json!({});
         record(&mut store, "blog", vec![], T0);
         record(&mut store, "blog", of_sessions(&live("idle"), "blog", &turn), T0 + 20);
