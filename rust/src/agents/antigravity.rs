@@ -129,6 +129,11 @@ pub fn created_conversation(output: &str) -> Option<String> {
     v.get("conversation_id").and_then(Value::as_str).filter(|c| UUID.is_match(c)).map(str::to_string)
 }
 
+pub fn log_of(conversation: &str) -> Option<PathBuf> {
+    let f = home().join("brain").join(conversation).join(".system_generated").join("logs").join("transcript.jsonl");
+    (UUID.is_match(conversation) && f.is_file()).then_some(f)
+}
+
 pub fn conversation_exists(conversation: &str) -> bool {
     UUID.is_match(conversation) && conversations_dir().join(format!("{conversation}.db")).is_file()
 }

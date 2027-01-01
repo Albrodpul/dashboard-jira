@@ -43,6 +43,20 @@ pub fn last_turn(file: &Path) -> Option<(String, String, String)> {
     })
 }
 
+/// The same for a Gemini session: it has finished when its last step is an answer that calls no tool.
+pub fn last_gemini_turn(file: &Path, conversation: &str) -> Option<(String, String, String)> {
+    let (body, _) = crate::sessions::conversation::read_tail(file, TAIL)?;
+    let e = body.lines().rev().find_map(crate::core::json::parse)?;
+    let said = text(e.get("content"));
+    let closing = text(e.get("type")) == "PLANNER_RESPONSE" && text(e.get("status")) == "DONE" && !e["tool_calls"].as_array().is_some_and(|t| !t.is_empty()) && !said.trim().is_empty();
+    closing.then(|| (format!("{conversation}:{}", e["step_index"]), text(e.get("created_at")), said))
+}
+
+fn stopped(s: &Value) -> bool {
+    let status = text(s.get("status"));
+    status == "idle" || (status.is_empty() && text(s.get("activity")) == "idle")
+}
+
 fn of_items(items: &[Item]) -> Vec<Draft> {
     items
         .iter()
@@ -84,7 +98,7 @@ fn born(said: &str) -> bool {
 
 fn of_sessions(live: &[Value], project: &str, turn: &dyn Fn(&str) -> Option<(String, String, String)>) -> Vec<Draft> {
     live.iter()
-        .filter(|s| text(s.get("project")) == project && text(s.get("status")) == "idle")
+        .filter(|s| text(s.get("project")) == project && stopped(s))
         .filter_map(|s| {
             let conversation = text(s.get("conversation"));
             let (id, at, said) = turn(&conversation)?;
@@ -147,7 +161,10 @@ pub fn tick() {
         return;
     }
     let live = crate::sessions::registry::live_sessions().unwrap_or_default();
-    let turn = |c: &str| crate::sessions::registry::transcript_of(c).and_then(|f| last_turn(&f));
+    let turn = |c: &str| match crate::agents::index::is_antigravity(c) {
+        true => crate::agents::antigravity::log_of(c).and_then(|f| last_gemini_turn(&f, c)),
+        false => crate::sessions::registry::transcript_of(c).and_then(|f| last_turn(&f)),
+    };
     let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut store = read_json(&FILE, json!({}));
     let mut changed = false;
@@ -263,6 +280,21 @@ mod tests {
         let e = store["blog"]["events"].as_array().unwrap();
         assert_eq!(e.len(), 1);
         assert_eq!((e[0]["type"].clone(), e[0]["text"].clone(), e[0]["background"].clone()), (json!("turn"), json!("Necesito la foto"), json!(true)));
+    }
+
+    #[test]
+    fn a_gemini_session_has_finished_when_its_last_step_answers_without_calling_a_tool() {
+        let sb = crate::testkit::sandbox();
+        let _g = crate::testkit::fresh();
+        let f = sb.root.join("gemini.jsonl");
+        let answer = json!({ "step_index": 4, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": at(10), "content": "Hecho" });
+        let call = json!({ "step_index": 5, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": at(20), "content": "Miro", "tool_calls": [{ "name": "run_command" }] });
+        std::fs::write(&f, format!("{answer}\n")).unwrap();
+        assert_eq!(last_gemini_turn(&f, "g"), Some(("g:4".into(), at(10), "Hecho".into())));
+        std::fs::write(&f, format!("{answer}\n{call}\n")).unwrap();
+        assert_eq!(last_gemini_turn(&f, "g"), None);
+        std::fs::remove_file(&f).unwrap();
+        assert!(stopped(&json!({ "status": null, "activity": "idle" })) && !stopped(&json!({ "status": null, "activity": "busy" })) && !stopped(&json!({ "status": "busy", "activity": "idle" })));
     }
 
     #[test]
