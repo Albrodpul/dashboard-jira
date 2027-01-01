@@ -754,12 +754,33 @@ pub fn classify(tool: &str, input: &Value, cwd: Option<&str>) -> Verdict {
     Verdict::allow()
 }
 
+const TRUSTED_PROJECTS: &str = "trustedProjects";
+
+/// A project whose sessions, present and future, are all trusted with everything.
+pub fn project_trusted(project: &str) -> bool {
+    load().get("config").and_then(|c| c.get(TRUSTED_PROJECTS)).and_then(Value::as_array).is_some_and(|a| a.iter().any(|p| p.as_str() == Some(project)))
+}
+
+pub fn set_project_trusted(project: &str, on: bool) -> Vec<String> {
+    mutate(|d| {
+        let c = d.entry("config").or_insert_with(|| json!({}));
+        let mut list: Vec<String> = c.get(TRUSTED_PROJECTS).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).filter(|p| *p != project).map(str::to_string).collect()).unwrap_or_default();
+        if on {
+            list.push(project.to_string());
+        }
+        c[TRUSTED_PROJECTS] = json!(list);
+        list
+    })
+}
+
 pub fn area_of(conversation: &str) -> Option<Value> {
     let r = crate::sessions::registry::load_routes();
     for (id, a) in r.get("areas").and_then(|a| a.as_object()).into_iter().flatten() {
         if a.get("conversation").and_then(|c| c.as_str()) == Some(conversation) {
             let name = if truthy(a.get("title")) { a["title"].clone() } else { Value::String(id.clone()) };
             let trust = a.get("trustCloud").filter(|t| t.is_array() || t.as_str() == Some("all")).cloned().unwrap_or_else(|| Value::Bool(truthy(a.get("trustCloud"))));
+            let whole_project = crate::core::projects::area_project(Some(id), Some(&r)).is_some_and(|p| project_trusted(&p));
+            let trust = if whole_project { json!("all") } else { trust };
             return Some(json!({ "id": id, "name": name, "trustCloud": trust }));
         }
     }
@@ -794,8 +815,28 @@ fn trusts_all(area: Option<&Value>) -> bool {
     area.and_then(|a| a.get("trustCloud")).and_then(Value::as_str) == Some("all")
 }
 
+/// A session not registered yet goes by the folder its conversation was started in, never by where a command runs.
+fn trusts_all_in(conversation: &str, area: Option<&Value>) -> bool {
+    match area {
+        Some(_) => trusts_all(area),
+        None => crate::core::projects::project_of_conversation(conversation).is_some_and(|p| project_trusted(&p.id)),
+    }
+}
+
 pub fn conversation_trusts_all(conversation: &str) -> bool {
-    trusts_all(area_of(conversation).as_ref())
+    trusts_all_in(conversation, area_of(conversation).as_ref())
+}
+
+/// What a session starts with, before it has written anything.
+pub fn launch_trust(conversation: &str, cwd: Option<&str>) -> Value {
+    match area_of(conversation) {
+        Some(a) => a.get("trustCloud").cloned().unwrap_or(Value::Null),
+        None => {
+            let here = cwd.map(std::path::Path::new);
+            let project = crate::core::config::projects().into_iter().find(|p| p.root.is_some() && p.root.as_deref().map(|r| -> &std::path::Path { r.as_ref() }) == here);
+            if project.is_some_and(|p| project_trusted(&p.id)) { json!("all") } else { Value::Null }
+        }
+    }
 }
 
 fn trusted(c: &Verdict, area: Option<&Value>) -> bool {
@@ -819,7 +860,8 @@ fn detail_of(input: &Value) -> String {
 
 fn new_id() -> String {
     let digits: String = now().chars().filter(|c| c.is_ascii_digit()).take(17).collect();
-    let n: u32 = rand::random_range(10..100);
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = 10 + NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 90;
     format!("perm-{digits}{n}")
 }
 
@@ -849,7 +891,7 @@ pub fn check(event: &Value) -> Value {
         return json!({ "decision": "allow" });
     }
     let area = area_of(&conversation_text);
-    if trusts_all(area.as_ref()) {
+    if trusts_all_in(&conversation_text, area.as_ref()) {
         return json!({ "decision": "allow" });
     }
     let area_id = area.as_ref().and_then(|a| a.get("id")).and_then(|x| x.as_str()).map(String::from);
@@ -953,7 +995,7 @@ fn recheck(p: &Value) -> bool {
     let c = classify(&tool, &input, cwd.as_deref());
     let d = load();
     let area = p.get("area").filter(|a| truthy(Some(a))).map(|a| js_string(Some(a)));
-    let passes = c.kind == "allow" || (c.kind == "ask" && rules_have(&d, c.key.as_ref())) || (c.kind == "protected" && (has_order(&c, area.as_deref(), &d) || trusted(&c, area_of(&js_string(p.get("conversation"))).as_ref())));
+    let passes = c.kind == "allow" || conversation_trusts_all(&js_string(p.get("conversation"))) || (c.kind == "ask" && rules_have(&d, c.key.as_ref())) || (c.kind == "protected" && (has_order(&c, area.as_deref(), &d) || trusted(&c, area_of(&js_string(p.get("conversation"))).as_ref())));
     if !passes {
         return false;
     }
@@ -1396,6 +1438,40 @@ mod tests {
         }
         assert!(conversation_trusts_all(conversation));
         assert!(!conversation_trusts_all("other"));
+    }
+
+    #[test]
+    fn a_trusted_project_covers_every_session_it_opens_and_no_other() {
+        let _g = crate::testkit::fresh();
+        let (mine, newer, other, loose) = ("11111111-2222-4333-8444-555555555555", "21111111-2222-4333-8444-555555555555", "31111111-2222-4333-8444-555555555555", "41111111-2222-4333-8444-555555555555");
+        let blog = crate::core::config::workspace_base().unwrap().join("blog-trusted");
+        std::fs::create_dir_all(&blog).unwrap();
+        mutate(|d| {
+            d.insert("projectDefs".into(), json!({ "blog": { "id": "blog", "name": "Blog", "taskPrefix": "BLOG", "folder": blog.to_string_lossy() } }));
+        });
+        let run = |conversation: &str, cwd: &str| check(&json!({ "session_id": conversation, "tool_name": "Bash", "tool_input": { "command": "git push" }, "cwd": cwd }))["decision"].clone();
+        let areas = json!({ "a": { "conversation": mine, "project": "blog", "trustCloud": ["aws"] }, "c": { "conversation": other } });
+        write_routes(json!({ "areas": areas }));
+        assert_eq!(run(mine, &root()), "wait");
+        set_project_trusted("blog", true);
+        assert_eq!(run(mine, &root()), "allow");
+        assert_eq!(run(other, &root()), "wait");
+        let mut more = areas.clone();
+        more["b"] = json!({ "conversation": newer, "project": "blog" });
+        write_routes(json!({ "areas": more }));
+        assert!(conversation_trusts_all(newer));
+        assert_eq!(launch_trust(newer, None), "all");
+        let folder = crate::core::config::projects().into_iter().find(|p| p.id == "blog").and_then(|p| p.root).unwrap().to_string_lossy().to_string();
+        assert_eq!(run(loose, &folder), "wait", "a command run inside the folder is not a session of the project");
+        assert_eq!(launch_trust(loose, Some(&folder)), "all");
+        assert_eq!(launch_trust(loose, Some(&root())), Value::Null);
+        let transcripts = crate::agents::claude::transcripts_dir().join(crate::agents::index::main().transcript_folder(&folder));
+        std::fs::create_dir_all(&transcripts).unwrap();
+        std::fs::write(transcripts.join(format!("{loose}.jsonl")), "").unwrap();
+        assert_eq!(run(loose, &folder), "allow", "just opened there and not registered yet");
+        std::fs::remove_file(transcripts.join(format!("{loose}.jsonl"))).unwrap();
+        set_project_trusted("blog", false);
+        assert_eq!(run(newer, &root()), "wait");
     }
 
     #[test]

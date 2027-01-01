@@ -482,7 +482,7 @@ fn target_for(conversation: &str) -> (String, Value) {
 
 static FIRST_SEEN: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn current_items() -> Vec<Item> {
+pub fn current_items() -> Vec<Item> {
     let mut items = Vec::new();
     let pending = crate::sessions::permissions::for_page(&load());
     for p in list(&pending["pending"]) {

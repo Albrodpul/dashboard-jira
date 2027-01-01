@@ -7,6 +7,7 @@ pub mod closing;
 pub mod daily;
 pub mod deploy_status;
 pub mod devservers;
+pub mod events;
 pub mod files;
 pub mod follow_up;
 pub mod followup_schedule;

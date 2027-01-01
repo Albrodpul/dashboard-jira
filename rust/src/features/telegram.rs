@@ -333,11 +333,19 @@ pub fn muted_area(area: &str) -> bool {
     crate::core::projects::area_project(Some(area), None).is_some_and(|p| muted(&p))
 }
 
-pub fn muted_conversation(conversation: &str) -> bool {
+pub fn muted_projects(d: &crate::core::data::Doc) -> Vec<String> {
+    d.get("config").and_then(|c| c.get(MUTED)).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+pub fn project_of(conversation: &str) -> Option<String> {
     match crate::sessions::permissions::area_of(conversation) {
-        Some(a) => a.get("id").and_then(Value::as_str).is_some_and(muted_area),
-        None => crate::core::projects::project_of_conversation(conversation).is_some_and(|p| muted(&p.id)),
+        Some(a) => crate::core::projects::area_project(a.get("id").and_then(Value::as_str), None),
+        None => crate::core::projects::project_of_conversation(conversation).map(|p| p.id),
     }
+}
+
+pub fn muted_conversation(conversation: &str) -> bool {
+    project_of(conversation).is_some_and(|p| muted(&p))
 }
 
 pub fn set_muted(project: &str, on: bool) -> Vec<String> {

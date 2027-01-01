@@ -453,6 +453,7 @@ fn start_jobs() {
     after(0, crate::features::mailman::start);
     after(0, crate::features::telegram::start);
     every(crate::features::telegram_buttons::tick, 3 * 1000);
+    every(crate::features::events::tick, 5 * 1000);
     every(crate::features::yolo::tick, 5 * 1000);
     every(crate::features::vacation::tick, 30 * 1000);
     every(crate::features::commit_review::tick, 5 * 60 * 1000);

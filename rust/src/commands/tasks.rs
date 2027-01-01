@@ -560,6 +560,19 @@ pub fn trust(args: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+pub fn trust_project(args: &Args) -> Result<i32, String> {
+    let usage = "Uso: board.js trust-project <proyecto> on|off (on: todo lo que pidan sus sesiones, también las que se abran después, se aprueba solo)";
+    let id = args.a().ok_or(usage)?;
+    let on = match args.b() { Some("on") => true, Some("off") => false, _ => return Err(usage.into()) };
+    crate::commands::caller::only_from("trust-project", &["orchestrator"], None)?;
+    if !crate::core::config::projects().iter().any(|p| p.id == id) {
+        return Err(format!("No hay ningún proyecto «{id}»."));
+    }
+    let list = crate::sessions::permissions::set_project_trusted(id, on);
+    println!("«{id}»: {}. Proyectos con confianza total: {}", if on { "todas sus sesiones, también las nuevas, pasan sin preguntar" } else { "cada sesión vuelve a tener solo su propia confianza" }, if list.is_empty() { "ninguno".into() } else { list.join(", ") });
+    Ok(0)
+}
+
 const YOLO_AT_USAGE: &str = "Uso: board.js yolo-at <HH:MM | AAAA-MM-DD HH:MM | off> (hora de Madrid; sin día, la próxima vez que llegue esa hora). Sin argumentos dice lo programado";
 
 pub fn parse_yolo_at(words: &str, now_ms: i64) -> Option<i64> {

@@ -1,0 +1,240 @@
+//! What happens in the projects left out of Telegram, as a short list with growing ids: whoever follows such a
+//! project asks for what is new instead of reading the whole state or the terminals.
+
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+
+use serde_json::{Value, json};
+
+use crate::core::data::{DATA_DIR, load, now, read_json, write_json_pretty};
+use crate::core::json::truthy;
+use crate::features::telegram::{cut, muted_in, muted_projects};
+use crate::features::telegram_buttons::Item;
+
+const KEEP: usize = 200;
+const KEEP_SEEN: usize = 1000;
+const TEXT: usize = 3000;
+const TAIL: u64 = 512 * 1024;
+
+static FILE: LazyLock<PathBuf> = LazyLock::new(|| DATA_DIR.join("events.json"));
+static LOCK: Mutex<()> = Mutex::new(());
+
+pub struct Draft {
+    key: String,
+    at: Option<String>,
+    body: Value,
+}
+
+fn text(v: Option<&Value>) -> String {
+    v.and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// The closing message of the last finished turn: its id, when, and what it says.
+pub fn last_turn(file: &Path) -> Option<(String, String, String)> {
+    let (body, _) = crate::sessions::conversation::read_tail(file, TAIL)?;
+    body.lines().rev().filter_map(crate::core::json::parse).find_map(|e| {
+        if text(e.get("type")) != "assistant" || truthy(e.get("isSidechain")) || e["message"]["stop_reason"].as_str() != Some("end_turn") {
+            return None;
+        }
+        let said: Vec<&str> = e["message"]["content"].as_array()?.iter().filter_map(|b| b.get("text").and_then(Value::as_str)).collect();
+        (!said.is_empty()).then(|| (text(e.get("uuid")), text(e.get("timestamp")), said.join("\n")))
+    })
+}
+
+fn of_items(items: &[Item]) -> Vec<Draft> {
+    items
+        .iter()
+        .map(|i| {
+            let kind = if i.kind == "permission" { "permission" } else { "question" };
+            let mut body = json!({ "type": kind, "session": i.who, "conversation": i.conversation, "text": cut(if i.kind == "permission" { &i.label } else { &i.detail }, TEXT) });
+            if i.kind == "permission" {
+                body["detail"] = json!(cut(&i.detail, TEXT));
+                body["permission"] = json!(i.permission);
+            }
+            if let Some(q) = i.questions.as_array() {
+                body["questions"] = json!(q);
+                body["text"] = json!(q.iter().map(|q| text(q.get("question"))).collect::<Vec<_>>().join("\n"));
+            }
+            let key = if i.kind == "notice" { format!("{}:{}", i.key, crate::features::telegram_buttons::short_of(&i.detail)) } else { i.key.clone() };
+            Draft { key, at: None, body }
+        })
+        .collect()
+}
+
+fn of_tasks(tasks: &Value, project: &str) -> Vec<Draft> {
+    tasks
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, t)| crate::core::projects::project_of(t) == project && truthy(t.get("notice")))
+        .map(|(key, t)| {
+            let n = &t["notice"];
+            let at = text(n.get("at"));
+            Draft { key: format!("task:{key}:{at}"), at: Some(at), body: json!({ "type": n["type"], "task": key, "title": t["title"], "area": t["area"], "text": n["text"] }) }
+        })
+        .collect()
+}
+
+fn of_sessions(live: &[Value], project: &str, turn: &dyn Fn(&str) -> Option<(String, String, String)>) -> Vec<Draft> {
+    live.iter()
+        .filter(|s| text(s.get("project")) == project && text(s.get("status")) == "idle")
+        .filter_map(|s| {
+            let conversation = text(s.get("conversation"));
+            let (id, at, said) = turn(&conversation)?;
+            let working = truthy(s.get("background")) && !truthy(s.get("onlyServers"));
+            Some(Draft { key: format!("turn:{id}"), at: Some(at), body: json!({ "type": "turn", "session": s["name"], "conversation": conversation, "text": cut(&said, TEXT), "background": working }) })
+        })
+        .collect()
+}
+
+/// Adds what was not there yet. Ids are times, so they keep growing even if the file is lost.
+pub fn record(store: &mut Value, project: &str, drafts: Vec<Draft>, now_ms: i64) -> bool {
+    let mut changed = false;
+    if !truthy(store.get(project)) {
+        store[project] = json!({ "from": crate::core::time::iso(now_ms), "last": 0, "events": [], "seen": [] });
+        changed = true;
+    }
+    let p = &mut store[project];
+    let from = text(p.get("from"));
+    let mut seen: Vec<String> = p["seen"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    let before = seen.len();
+    seen.retain(|k| !k.starts_with("stuck:") || drafts.iter().any(|d| &d.key == k));
+    changed |= seen.len() != before;
+    for d in drafts {
+        if seen.contains(&d.key) || d.at.as_deref().is_some_and(|at| at < from.as_str()) {
+            continue;
+        }
+        let id = now_ms.max(p["last"].as_i64().unwrap_or(0) + 1);
+        let mut e = json!({ "id": id, "at": d.at.unwrap_or_else(now) });
+        for (k, v) in d.body.as_object().into_iter().flatten() {
+            e[k.as_str()] = v.clone();
+        }
+        p["last"] = json!(id);
+        if let Some(list) = p["events"].as_array_mut() {
+            list.push(e);
+            let extra = list.len().saturating_sub(KEEP);
+            list.drain(..extra);
+        }
+        seen.push(d.key);
+        changed = true;
+    }
+    let extra = seen.len().saturating_sub(KEEP_SEEN);
+    p["seen"] = json!(seen[extra..]);
+    changed
+}
+
+fn items_of(project: &str) -> Vec<Item> {
+    crate::features::telegram_buttons::current_items().into_iter().filter(|i| crate::features::telegram::project_of(&i.conversation).as_deref() == Some(project)).collect()
+}
+
+pub fn tick() {
+    if !crate::cluster::role::primary_now() {
+        return;
+    }
+    let d = load();
+    let projects = muted_projects(&d);
+    if projects.is_empty() {
+        return;
+    }
+    let live = crate::sessions::registry::live_sessions().unwrap_or_default();
+    let turn = |c: &str| crate::sessions::registry::transcript_of(c).and_then(|f| last_turn(&f));
+    let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut store = read_json(&FILE, json!({}));
+    let mut changed = false;
+    for p in &projects {
+        let mut drafts = of_items(&items_of(p));
+        drafts.extend(of_tasks(d.get("tasks").unwrap_or(&Value::Null), p));
+        drafts.extend(of_sessions(&live, p, &turn));
+        changed |= record(&mut store, p, drafts, crate::core::time::now_ms());
+    }
+    if changed {
+        let _ = write_json_pretty(&FILE, &store, 0);
+    }
+}
+
+pub fn since(project: &str, since: i64) -> Option<Value> {
+    if !muted_in(&load(), project) {
+        return None;
+    }
+    let store = {
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        read_json(&FILE, json!({}))
+    };
+    let p = store.get(project).cloned().unwrap_or(Value::Null);
+    let events: Vec<Value> = p["events"].as_array().into_iter().flatten().filter(|e| e["id"].as_i64().unwrap_or(0) > since).cloned().collect();
+    let pending: Vec<Value> = of_items(&items_of(project)).into_iter().map(|d| d.body).collect();
+    Some(json!({ "project": project, "last": p["last"].as_i64().unwrap_or(0), "events": events, "pending": pending }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T0: i64 = 1_798_800_000_000;
+
+    fn at(ms: i64) -> String {
+        crate::core::time::iso(T0 + ms)
+    }
+
+    #[test]
+    fn each_thing_is_told_once_with_growing_ids_and_nothing_from_before() {
+        let _g = crate::testkit::fresh();
+        let mut store = json!({});
+        let tasks = |notice_at: String, kind: &str| json!({ "B-1": { "key": "B-1", "title": "Una", "project": "blog", "area": "b", "notice": { "type": kind, "text": "listo", "at": notice_at } }, "W-1": { "key": "W-1", "notice": { "type": "done", "text": "x", "at": at(5000) } } });
+        assert!(record(&mut store, "blog", of_tasks(&tasks(at(-1000), "done"), "blog"), T0));
+        assert_eq!(store["blog"]["events"], json!([]));
+        assert!(record(&mut store, "blog", of_tasks(&tasks(at(1000), "question"), "blog"), T0 + 2000));
+        assert!(!record(&mut store, "blog", of_tasks(&tasks(at(1000), "question"), "blog"), T0 + 3000));
+        let perm = Item { key: "perm:1".into(), kind: "permission", conversation: "c".into(), who: "S".into(), label: "git push".into(), permission: Some("1".into()), ..Item::default() };
+        let ask = Item { key: "ask:t".into(), kind: "question", conversation: "c".into(), who: "S".into(), questions: json!([{ "question": "¿A o B?", "options": [{ "label": "A" }] }]), ..Item::default() };
+        record(&mut store, "blog", of_items(&[perm, ask]), T0 + 2000);
+        let e = store["blog"]["events"].as_array().unwrap().clone();
+        assert_eq!(e.iter().map(|x| x["type"].as_str().unwrap()).collect::<Vec<_>>(), ["question", "permission", "question"]);
+        assert!(e.windows(2).all(|w| w[0]["id"].as_i64() < w[1]["id"].as_i64()));
+        assert_eq!((e[0]["task"].clone(), e[2]["text"].clone()), (json!("B-1"), json!("¿A o B?")));
+        assert_eq!(store["blog"]["last"], e[2]["id"]);
+    }
+
+    #[test]
+    fn a_dialog_that_comes_back_is_told_again_and_old_events_are_dropped() {
+        let _g = crate::testkit::fresh();
+        let mut store = json!({});
+        let stuck = || of_items(&[Item { key: "stuck:c".into(), kind: "notice", conversation: "c".into(), who: "S".into(), detail: "¿Seguir?".into(), ..Item::default() }]);
+        for i in 0..KEEP as i64 + 10 {
+            record(&mut store, "blog", stuck(), T0 + i * 10);
+            record(&mut store, "blog", stuck(), T0 + i * 10 + 1);
+            record(&mut store, "blog", vec![], T0 + i * 10 + 2);
+        }
+        let e = store["blog"]["events"].as_array().unwrap();
+        assert_eq!((e.len(), e[0]["id"].as_i64()), (KEEP, Some(T0 + 100)));
+    }
+
+    #[test]
+    fn a_turn_is_told_when_the_session_stops_with_what_it_said_last() {
+        let sb = crate::testkit::sandbox();
+        let _g = crate::testkit::fresh();
+        let f = sb.root.join("turn.jsonl");
+        let line = |id: &str, stop: &str, kind: &str, side: bool| json!({ "type": "assistant", "uuid": id, "timestamp": at(10), "isSidechain": side, "message": { "stop_reason": stop, "content": [{ "type": kind, kind: format!("dice {id}") }] } }).to_string();
+        std::fs::write(&f, [line("a", "end_turn", "text", false), line("b", "end_turn", "thinking", false), line("c", "tool_use", "text", false), line("d", "end_turn", "text", true), "roto".into()].join("\n")).unwrap();
+        assert_eq!(last_turn(&f), Some(("a".into(), at(10), "dice a".into())));
+        std::fs::remove_file(&f).unwrap();
+        let live = |status: &str| vec![json!({ "name": "S", "conversation": "c", "project": "blog", "status": status, "background": true }), json!({ "name": "W", "conversation": "w", "project": "web", "status": "idle" })];
+        let turn = |_: &str| Some(("a".to_string(), at(10), "Necesito la foto".to_string()));
+        assert!(of_sessions(&live("busy"), "blog", &turn).is_empty());
+        let mut store = json!({});
+        record(&mut store, "blog", vec![], T0);
+        record(&mut store, "blog", of_sessions(&live("idle"), "blog", &turn), T0 + 20);
+        record(&mut store, "blog", of_sessions(&live("idle"), "blog", &turn), T0 + 40);
+        let e = store["blog"]["events"].as_array().unwrap();
+        assert_eq!(e.len(), 1);
+        assert_eq!((e[0]["type"].clone(), e[0]["text"].clone(), e[0]["background"].clone()), (json!("turn"), json!("Necesito la foto"), json!(true)));
+    }
+
+    #[test]
+    fn only_projects_left_out_of_telegram_are_served() {
+        let _g = crate::testkit::fresh();
+        assert_eq!(since("blog", 0), None);
+        crate::features::telegram::set_muted("blog", true);
+        assert_eq!(since("blog", 0), Some(json!({ "project": "blog", "last": 0, "events": [], "pending": [] })));
+    }
+}

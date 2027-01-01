@@ -669,6 +669,20 @@ fn serve_conversation(req: &Req) -> Res {
     serve_json(&conversation::of_conversation(id, agent, limit))
 }
 
+fn serve_events(req: &Req) -> Res {
+    let since = match req.query("since").map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => match s.parse::<i64>() {
+            Ok(n) => n,
+            Err(_) => return error_res(400, "since no es un número"),
+        },
+        None => 0,
+    };
+    match crate::features::events::since(req.query("project").unwrap_or(""), since) {
+        Some(v) => serve_json(&v),
+        None => error_res(404, "ese proyecto no tiene lista de eventos: solo la llevan los que no avisan por Telegram"),
+    }
+}
+
 pub fn handle_get(req: &Req) -> Option<Res> {
     let url = req.url.as_str();
     let res = match url {
@@ -732,6 +746,7 @@ pub fn handle_get(req: &Req) -> Option<Res> {
         "/api/files" => serve_json(&json!(crate::features::files::search_files(req.query("q").unwrap_or("")))),
         "/api/learning" => serve_json(&crate::jira::learning::learning_summary()),
         "/api/state" => serve_state(req),
+        "/api/events" => serve_events(req),
         "/api/conversation" => serve_conversation(req),
         _ if url.starts_with("/api/voice/") => crate::features::voice::serve_voice(url),
         _ if url.starts_with("/api/speech/") => crate::features::speech::serve_speech(url),
