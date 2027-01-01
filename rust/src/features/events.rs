@@ -77,12 +77,20 @@ fn of_tasks(tasks: &Value, project: &str) -> Vec<Draft> {
         .collect()
 }
 
+/// The board opens every session asking it to answer just «ok»: nobody needs to hear that.
+fn born(said: &str) -> bool {
+    said.trim().trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case("ok")
+}
+
 fn of_sessions(live: &[Value], project: &str, turn: &dyn Fn(&str) -> Option<(String, String, String)>) -> Vec<Draft> {
     live.iter()
         .filter(|s| text(s.get("project")) == project && text(s.get("status")) == "idle")
         .filter_map(|s| {
             let conversation = text(s.get("conversation"));
             let (id, at, said) = turn(&conversation)?;
+            if born(&said) {
+                return None;
+            }
             let working = truthy(s.get("background")) && !truthy(s.get("onlyServers"));
             Some(Draft { key: format!("turn:{id}"), at: Some(at), body: json!({ "type": "turn", "session": s["name"], "conversation": conversation, "text": cut(&said, TURN_TEXT), "background": working }) })
         })
@@ -243,6 +251,9 @@ mod tests {
         let live = |status: &str| vec![json!({ "name": "S", "conversation": "c", "project": "blog", "status": status, "background": true }), json!({ "name": "W", "conversation": "w", "project": "web", "status": "idle" })];
         let turn = |_: &str| Some(("a".to_string(), at(10), "Necesito la foto".to_string()));
         assert!(of_sessions(&live("busy"), "blog", &turn).is_empty());
+        for said in ["ok", "Ok.", "«ok»"] {
+            assert!(of_sessions(&live("idle"), "blog", &|_: &str| Some(("o".to_string(), at(10), said.to_string()))).is_empty(), "{said}");
+        }
         let long = |_: &str| Some(("z".to_string(), at(10), format!("{}Necesito la foto", "a ".repeat(6000))));
         assert!(of_sessions(&live("idle"), "blog", &long)[0].body["text"].as_str().unwrap().ends_with("Necesito la foto"));
         let mut store = json!({});
