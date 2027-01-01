@@ -129,6 +129,11 @@ pub fn created_conversation(output: &str) -> Option<String> {
     v.get("conversation_id").and_then(Value::as_str).filter(|c| UUID.is_match(c)).map(str::to_string)
 }
 
+/// It keeps what is typed while it works in its own queue, and writes it in the conversation only when the turn ends.
+pub fn queues(conversation: &str) -> bool {
+    live_entries().unwrap_or_default().iter().any(|e| text(e, "conversation") == conversation && text(e, "activity") != "idle")
+}
+
 pub fn log_of(conversation: &str) -> Option<PathBuf> {
     let f = home().join("brain").join(conversation).join(".system_generated").join("logs").join("transcript.jsonl");
     (UUID.is_match(conversation) && f.is_file()).then_some(f)

@@ -493,3 +493,40 @@ fn titles_in_answers_and_stop_notices_are_neutralised_too() {
     let s = mailman::compose_stop(&[json!({ "task": t, "restriction": { "id": "R1", "reason": "NFL", "until": null } })], "E9");
     assert_eq!(s.matches("[envío E").count(), 1);
 }
+
+#[test]
+fn a_message_queued_by_a_working_session_is_typed_once_and_again_only_if_the_session_is_free_without_it() {
+    let seen = Arc::new(Mutex::new(false));
+    let activity = Arc::new(Mutex::new("busy"));
+    let (s, a) = (seen.clone(), activity.clone());
+    let rig = stub_env(|e, typed, _| {
+        let t = typed.clone();
+        Env {
+            type_into: Arc::new(move |c, text, token| {
+                t.lock().unwrap().push((c.to_string(), text.to_string(), token.to_string()));
+                json!({ "ok": false, "queued": true, "error": "en cola" })
+            }),
+            seen: Arc::new(move |_, _| *s.lock().unwrap()),
+            live: Arc::new(move || vec![json!({ "conversation": PAY, "started": OLD, "status": null, "activity": *a.lock().unwrap() })]),
+            ..e
+        }
+    });
+    let again = || mutate(|d| d["tasks"]["WEB-2"]["delivery"]["at"] = json!(OLD));
+    reset(tasks(vec![task("WEB-2", json!({}))]), json!({}));
+    run_all();
+    again();
+    run_all();
+    assert_eq!(rig.typed().len(), 1);
+    assert_eq!(load()["tasks"]["WEB-2"]["delivery"]["attempts"], 0);
+    assert!(rig.pushed().is_empty());
+    *activity.lock().unwrap() = "idle";
+    again();
+    run_all();
+    assert_eq!(rig.typed().len(), 2, "free and it never showed up");
+    *activity.lock().unwrap() = "busy";
+    *seen.lock().unwrap() = true;
+    again();
+    run_all();
+    assert_eq!(rig.typed().len(), 2);
+    assert_eq!(load()["tasks"]["WEB-2"]["status"], "sent");
+}

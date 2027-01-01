@@ -17,6 +17,7 @@ use crate::features::{holds, manual_tasks as manual, reminders};
 pub const MAX_ATTEMPTS: u32 = 3;
 const RETRY_MS: i64 = 60 * 1000;
 const SOFT_RETRY_MS: i64 = 10 * 1000;
+const QUEUE_MAX_MS: i64 = 3 * 3600 * 1000;
 const OPEN_WAIT_MS: u64 = 2 * 60 * 1000;
 const READY_MS: i64 = 15 * 1000;
 const TICK_MS: u64 = 3000;
@@ -1148,6 +1149,14 @@ fn run_job(job: &Value) {
     if late_confirm(&ids) {
         return;
     }
+    match in_queue(&ids) {
+        Queue::Waiting => return fail(job, &ids, crate::sessions::deliver::QUEUED, true, Some(&dest.name)),
+        Queue::TooLong => return fail(job, &ids, "lleva más de 3 horas escrito y en cola sin que la sesión lo lea: mírala en Chats", false, Some(&dest.name)),
+        Queue::No => {}
+    }
+    if late_confirm(&ids) {
+        return;
+    }
     let d = load();
     let fresh = items_of(&d, job);
     let fresh_ids = ids_of(job, &fresh);
@@ -1178,13 +1187,14 @@ fn run_job(job: &Value) {
     };
     if !truthy(r.get("ok")) {
         let error = js(r.get("error"));
+        let queued = truthy(r.get("queued"));
         let failed_error = r.get("error").cloned().unwrap_or(Value::Null);
         mutate(|x| {
             if let Some(rec) = x.get_mut("deliveries").and_then(Value::as_array_mut).and_then(|a| a.iter_mut().find(|y| text(y, "id") == id)) {
-                assign(rec, vec![("status", Value::from("failed")), ("error", failed_error), ("endedAt", Value::from(now()))]);
+                assign(rec, vec![("status", Value::from("failed")), ("error", failed_error), ("endedAt", Value::from(now())), ("queued", Value::from(queued))]);
             }
         });
-        return fail(job, &fresh_ids, &error, false, Some(&dest.name));
+        return fail(job, &fresh_ids, &error, queued, Some(&dest.name));
     }
     let done = mutate(|x| {
         let at = now();
@@ -1225,6 +1235,27 @@ fn late_confirm(ids: &[String]) -> bool {
         return true;
     }
     false
+}
+
+enum Queue {
+    No,
+    Waiting,
+    TooLong,
+}
+
+/// Typed already into a session that reads it when its turn ends: typing it again would only repeat it. It is typed
+/// again when the session is free, or has started since, and the message never showed up.
+fn in_queue(ids: &[String]) -> Queue {
+    let typed: Vec<Value> = records_of(&load(), "deliveries").into_iter().filter(|x| truthy(x.get("queued")) && text(x, "status") == "failed" && job_ids(x).iter().any(|i| ids.contains(i))).collect();
+    let live = if typed.is_empty() { Vec::new() } else { (env().live)() };
+    for rec in typed {
+        let Some(at) = parse(text(&rec, "at")) else { continue };
+        let same_run = live.iter().any(|l| l.get("conversation") == rec.get("conversation") && text(l, "activity") != "idle" && parse(text(l, "started")).is_none_or(|s| s <= at));
+        if same_run {
+            return if now_ms() - at > QUEUE_MAX_MS { Queue::TooLong } else { Queue::Waiting };
+        }
+    }
+    Queue::No
 }
 
 fn fail(job: &Value, ids: &[String], error: &str, soft: bool, name: Option<&str>) {

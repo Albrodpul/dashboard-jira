@@ -52,6 +52,22 @@ pub fn last_gemini_turn(file: &Path, conversation: &str) -> Option<(String, Stri
     closing.then(|| (format!("{conversation}:{}", e["step_index"]), text(e.get("created_at")), said))
 }
 
+/// It stopped only to wait for a subagent of its own that has not reported back yet.
+pub fn waits_for_subagent(file: &Path) -> bool {
+    static BORN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r#""conversationId":\s*"([0-9a-f-]{36})""#).unwrap());
+    let Some((body, _)) = crate::sessions::conversation::read_tail(file, TAIL) else { return false };
+    let mut open: Vec<String> = Vec::new();
+    for e in body.lines().filter_map(crate::core::json::parse) {
+        let said = text(e.get("content"));
+        match text(e.get("type")).as_str() {
+            "GENERIC" if said.contains("Created the following subagent") => open.extend(BORN.captures_iter(&said).map(|c| c[1].to_string())),
+            "SYSTEM_MESSAGE" => open.retain(|id| !said.contains(&format!("sender={id}"))),
+            _ => {}
+        }
+    }
+    !open.is_empty()
+}
+
 fn stopped(s: &Value) -> bool {
     let status = text(s.get("status"));
     status == "idle" || (status.is_empty() && text(s.get("activity")) == "idle")
@@ -105,7 +121,8 @@ fn of_sessions(live: &[Value], project: &str, turn: &dyn Fn(&str) -> Option<(Str
             if born(&said) {
                 return None;
             }
-            let working = truthy(s.get("background")) && !truthy(s.get("onlyServers"));
+            let helper = || crate::agents::antigravity::log_of(&conversation).is_some_and(|f| waits_for_subagent(&f));
+            let working = (truthy(s.get("background")) && !truthy(s.get("onlyServers"))) || helper();
             Some(Draft { key: format!("turn:{id}"), at: Some(at), body: json!({ "type": "turn", "session": s["name"], "conversation": conversation, "text": cut(&said, TURN_TEXT), "background": working }) })
         })
         .collect()
@@ -293,6 +310,12 @@ mod tests {
         assert_eq!(last_gemini_turn(&f, "g"), Some(("g:4".into(), at(10), "Hecho".into())));
         std::fs::write(&f, format!("{answer}\n{call}\n")).unwrap();
         assert_eq!(last_gemini_turn(&f, "g"), None);
+        let id = "23c716e5-db7c-42ed-a8e5-80e4cab9800f";
+        let born = json!({ "type": "GENERIC", "content": format!("Created the following subagent:\n{{\n  \"conversationId\": \"{id}\"}}") });
+        std::fs::write(&f, format!("{born}\n{answer}\n")).unwrap();
+        assert!(waits_for_subagent(&f));
+        std::fs::write(&f, format!("{born}\n{}\n{answer}\n", json!({ "type": "SYSTEM_MESSAGE", "content": format!("[Message] sender={id} priority=HIGH") }))).unwrap();
+        assert!(!waits_for_subagent(&f));
         std::fs::remove_file(&f).unwrap();
         assert!(stopped(&json!({ "status": null, "activity": "idle" })) && !stopped(&json!({ "status": null, "activity": "busy" })) && !stopped(&json!({ "status": "busy", "activity": "idle" })));
     }

@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 const PASTE_SETTLE_MS: u64 = 400;
 const CONFIRM_MS: u64 = 15000;
 const POLL_MS: u64 = 500;
+pub const QUEUED: &str = "escrito y en cola: la sesión está trabajando y lo leerá en cuanto acabe lo que hace. No se repite";
 const TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
 static NEWLINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r\n?").unwrap());
@@ -21,12 +22,15 @@ pub type WakeFn = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
 
 pub type SeenFn = Box<dyn Fn(&str, &str) -> Option<bool> + Send + Sync>;
 
+pub type QueuesFn = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
 pub struct Deps {
     pub transcript: TranscriptFn,
     pub write: WriteFn,
     pub wait: WaitFn,
     pub wake: WakeFn,
     pub seen: SeenFn,
+    pub queues: QueuesFn,
 }
 
 fn seen_by_own_agent(conversation: &str, token: &str) -> Option<bool> {
@@ -41,6 +45,7 @@ impl Default for Deps {
             wait: Box::new(|ms| std::thread::sleep(std::time::Duration::from_millis(ms))),
             wake: Box::new(|name, notice| crate::sessions::registry::wake_session(name, Some(notice))),
             seen: Box::new(seen_by_own_agent),
+            queues: Box::new(|c| crate::agents::index::is_antigravity(c) && crate::agents::antigravity::queues(c)),
         }
     }
 }
@@ -130,6 +135,9 @@ pub fn type_into(conversation: &str, text: &str, token: &str, deps: Option<&Deps
     if confirm(deps, conversation, token, from, CONFIRM_MS) {
         return Ok(json!({ "ok": true }));
     }
+    if (deps.queues)(conversation) {
+        return Ok(json!({ "ok": false, "queued": true, "error": QUEUED }));
+    }
     put("\r")?;
     if confirm(deps, conversation, token, from, CONFIRM_MS) {
         return Ok(json!({ "ok": true, "retried": true }));
@@ -180,6 +188,7 @@ mod tests {
             }),
             wake: Box::new(|_, _| true),
             seen: Box::new(|_, _| None),
+            queues: Box::new(|_| false),
         }
     }
 
@@ -227,5 +236,15 @@ mod tests {
         d.wake = Box::new(|_, _| false);
         assert_eq!(send_message_into(None, "Pagos", "hola", "[envío E1]", Some(&d)), json!({ "ok": false, "error": "no se pudo mandar el mensaje entre sesiones" }));
         assert_eq!(send_message_into(Some("c1"), "Pagos", "hola", "[envío E1]", Some(&d)), json!({ "ok": false, "error": "no se pudo mandar el mensaje entre sesiones" }));
+    }
+
+    #[test]
+    fn a_session_that_queues_what_is_typed_gets_it_once_and_is_not_called_a_failure() {
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let mut d = deps(PathBuf::from("/nowhere/x.jsonl"), writes.clone(), usize::MAX);
+        d.queues = Box::new(|_| true);
+        let r = type_into("c", "hola [envío E9]", "[envío E9]", Some(&d)).unwrap();
+        assert_eq!((r["ok"].clone(), r["queued"].clone()), (json!(false), json!(true)));
+        assert_eq!(writes.lock().unwrap().len(), 2, "the text and one Enter");
     }
 }
