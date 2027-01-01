@@ -168,6 +168,26 @@ pub fn since(project: &str, since: i64) -> Option<Value> {
     Some(json!({ "project": project, "last": p["last"].as_i64().unwrap_or(0), "events": events, "pending": pending }))
 }
 
+static READERS: LazyLock<Mutex<std::collections::BTreeMap<String, Value>>> = LazyLock::new(|| Mutex::new(Default::default()));
+
+/// Who reads from another machine, what and up to where: the only way to tell a list nobody reads from one nobody acts on.
+pub fn note_read(who: &str, path: &str, since: Option<&str>, agent: &str) {
+    let mut all = READERS.lock().unwrap_or_else(|p| p.into_inner());
+    let key = format!("{who} {path}");
+    if all.len() >= 100 && !all.contains_key(&key) {
+        return;
+    }
+    let e = all.entry(key).or_insert_with(|| json!({ "who": who, "path": path, "first": now(), "reads": 0 }));
+    e["reads"] = json!(e["reads"].as_i64().unwrap_or(0) + 1);
+    e["last"] = json!(now());
+    e["since"] = json!(since.map(|s| cut(s, 30)));
+    e["agent"] = json!(cut(agent, 80));
+}
+
+pub fn readers() -> Value {
+    Value::Array(READERS.lock().unwrap_or_else(|p| p.into_inner()).values().cloned().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +252,15 @@ mod tests {
         let e = store["blog"]["events"].as_array().unwrap();
         assert_eq!(e.len(), 1);
         assert_eq!((e[0]["type"].clone(), e[0]["text"].clone(), e[0]["background"].clone()), (json!("turn"), json!("Necesito la foto"), json!(true)));
+    }
+
+    #[test]
+    fn a_reader_is_remembered_with_how_far_it_got() {
+        note_read("100.1.1.1", "/api/events", Some("5"), "x");
+        note_read("100.1.1.1", "/api/events", Some("9"), "x");
+        let all = readers();
+        let r = all.as_array().unwrap().iter().find(|r| r["who"] == "100.1.1.1").unwrap();
+        assert_eq!((r["reads"].clone(), r["since"].clone()), (json!(2), json!("9")));
     }
 
     #[test]

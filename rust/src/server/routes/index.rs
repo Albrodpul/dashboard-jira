@@ -685,6 +685,9 @@ fn serve_events(req: &Req) -> Res {
 
 pub fn handle_get(req: &Req) -> Option<Res> {
     let url = req.url.as_str();
+    if let Some(who) = req.header("x-forwarded-for").filter(|_| url.starts_with("/api/")) {
+        crate::features::events::note_read(who, url, req.query("since"), req.header("user-agent").unwrap_or(""));
+    }
     let res = match url {
         "/api/claude-token/setup" => serve_json(&crate::features::claude_token::job_status()),
         "/api/push/reason" => serve_json(&crate::server::push::push_reason()),
@@ -747,6 +750,7 @@ pub fn handle_get(req: &Req) -> Option<Res> {
         "/api/learning" => serve_json(&crate::jira::learning::learning_summary()),
         "/api/state" => serve_state(req),
         "/api/events" => serve_events(req),
+        "/api/events/readers" => serve_json(&crate::features::events::readers()),
         "/api/conversation" => serve_conversation(req),
         _ if url.starts_with("/api/voice/") => crate::features::voice::serve_voice(url),
         _ if url.starts_with("/api/speech/") => crate::features::speech::serve_speech(url),
